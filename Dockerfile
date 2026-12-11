@@ -15,6 +15,7 @@ HEALTHCHECK --interval=5s --timeout=3s --retries=10 \
 CMD ["node", "--disable-warning=ExperimentalWarning", "app/main.ts"]
 
 FROM deps AS verify
-RUN npx playwright install --with-deps chromium
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/* \
+  && npx playwright install --with-deps chromium
 COPY . .
 CMD ["sh", "-c", "npm run verify:layer1 && npm test && npm run verify:runtime && npm run reinforce && npm run review"]

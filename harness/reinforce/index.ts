@@ -172,7 +172,9 @@ export async function reinforce(cfg: HarnessConfig, incidentDir: string, full: b
       try {
         const patch = await run(['git', 'apply', '--whitespace=nowarn', join(dir, inc.pre_fix_patch as string)], { cwd: scratch });
         if (patch.code !== 0) {
-          const msg = `pre-fix patch no longer applies: ${patch.stderr.trim().split('\n')[0]}`;
+          const msg = patch.code === 127
+            ? 'git is not installed: cannot replay the pre-fix patch'
+            : `pre-fix patch no longer applies: ${patch.stderr.trim().split('\n')[0]}`;
           d1.push({ name: 'fails on pre-fix code', ok: false, detail: msg });
           if (c) d3.push({ name: 'fails on pre-fix code', ok: false, detail: msg });
         } else {
