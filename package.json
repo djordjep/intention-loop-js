@@ -7,19 +7,19 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning app/main.ts",
+    "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning app/main.ts",
     "migrate": "node --disable-warning=ExperimentalWarning app/cli.ts migrate",
     "seed": "node --disable-warning=ExperimentalWarning app/cli.ts seed",
     "doctor": "node --disable-warning=ExperimentalWarning app/cli.ts doctor",
     "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 \"tests/**/*.test.ts\" \"harness/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "verify:layer1": "node --disable-warning=ExperimentalWarning harness/verify/layer1.ts",
-    "verify:runtime": "node --disable-warning=ExperimentalWarning harness/verify/runtime.ts",
+    "verify:runtime": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning harness/verify/runtime.ts",
     "verify:traces": "node --disable-warning=ExperimentalWarning harness/lib/schema.ts --schema harness/schemas/trace-span.schema.json .logs/runs/*.jsonl",
     "verify:budgets": "node --disable-warning=ExperimentalWarning harness/verify/trace-budget.ts .logs/runs/*.jsonl",
-    "review": "node --disable-warning=ExperimentalWarning harness/review/index.ts",
-    "reinforce": "node --disable-warning=ExperimentalWarning harness/reinforce/index.ts",
-    "reinforce:check": "node --disable-warning=ExperimentalWarning harness/reinforce/index.ts --check",
+    "review": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning harness/review/index.ts",
+    "reinforce": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning harness/reinforce/index.ts",
+    "reinforce:check": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning harness/reinforce/index.ts --check",
     "verify": "npm run verify:layer1 && npm test && npm run verify:runtime && npm run reinforce && npm run review"
   },
   "devDependencies": {

@@ -117,6 +117,8 @@ The runner opens its own contexts and never closes your browser. Other switches:
 | `GENERATOR_MODEL` | model that wrote the diff; the review is **refused** (exit 2) if it equals a reviewer model, including across vendor prefixes |
 | `REVIEW_BASE`, `REVIEW_TIMEOUT_MS`, `REVIEW_CONCURRENCY` | diff base ref (default: merge-base with `origin/main`, else `HEAD~1`, else whole tree), per-call timeout, parallel calls |
 
+Put these in `.env` at the repo root (`cp .env.example .env`; gitignored). `npm run start`, `verify:runtime`, `review`, and `reinforce` load it with `node --env-file-if-exists`, and `docker compose` reads it for the `verify` service. Shell variables override the file. `npm test` ignores it.
+
 ```bash
 GENERATOR_MODEL=claude-opus REVIEW_BASE_URL=https://openrouter.ai/api/v1 REVIEW_API_KEY=... \
 REVIEW_MODEL=qwen/qwen3-coder REVIEW_SECURITY_MODEL=deepseek/deepseek-r1 npm run review
