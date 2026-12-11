@@ -12,6 +12,20 @@ test('scrypt password hashing round-trips and rejects wrong passwords', () => {
   assert.ok(!verifyPassword('x', 'plain$text'));
 });
 
+test('malformed stored hashes never verify (empty, short, or extra-segment digests)', () => {
+  const good = hashPassword('pw', 'salt');
+  assert.ok(verifyPassword('pw', good.toUpperCase().replace('SCRYPT$SALT$', 'scrypt$salt$')), 'hex case is irrelevant');
+  for (const stored of ['scrypt$salt$zz', 'scrypt$salt$', 'scrypt$salt$abcd', `${good}$extra`, good.slice(0, -2), `${good}00`]) {
+    assert.equal(verifyPassword('anything', stored), false, stored);
+    assert.equal(verifyPassword('pw', stored), false, stored);
+  }
+});
+
+test('hashPassword refuses salts that would produce an unverifiable hash', () => {
+  for (const salt of ['', 'a$b', '$']) assert.throws(() => hashPassword('pw', salt), /salt/, JSON.stringify(salt));
+  assert.ok(verifyPassword('pw', hashPassword('pw', 'plain-salt')));
+});
+
 test('sessions: tenant comes from the session, expiry and logout enforced', () => {
   const db = seededDb();
   const now = Date.now();
@@ -57,4 +71,11 @@ test('failed-login limiter prunes expired keys under a random-email burst', () =
   for (let i = 0; i < 5; i++) limiter.fail('hot@x.test', t);
   for (let i = 0; i < 300; i++) limiter.fail(`after-${i}@x.test`, t + 1);
   assert.equal(limiter.blocked('hot@x.test', t + 2), true, 'live entries survive pruning');
+});
+
+test('failed-login limiter does not rescan the whole map on every failure in a same-window burst', () => {
+  const limiter = createLoginLimiter(5, 60_000, 100);
+  for (let i = 0; i < 5000; i++) limiter.fail(`live-${i}@x.test`, 0);
+  assert.equal(limiter.size(), 5000, 'nothing is expired, nothing is pruned');
+  assert.ok(limiter.scans() <= 10, `full scans stay logarithmic, got ${limiter.scans()}`);
 });

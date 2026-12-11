@@ -6,7 +6,7 @@ export interface CreatePaymentInput { customer: string; amount_cents: number; cu
 export interface LoginInput { email: string; password: string }
 export interface RetryInput { note: string | null }
 
-const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u;
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/u;
 const CONFUSABLE_SCRIPTS = [/\p{Script=Latin}/u, /\p{Script=Cyrillic}/u, /\p{Script=Greek}/u];
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -53,10 +53,11 @@ export function parseCreatePayment(body: unknown): Parsed<CreatePaymentInput> {
 export function parseLogin(body: unknown): Parsed<LoginInput> {
   if (!isRecord(body)) return { ok: false, errors: [{ field: '$', code: 'object_required' }] };
   const errors = unknownKeys(body, ['email', 'password']);
-  if (typeof body.email !== 'string' || body.email.length > 200) errors.push({ field: 'email', code: 'required' });
-  if (typeof body.password !== 'string' || body.password.length > 200) errors.push({ field: 'password', code: 'required' });
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  if (!email || email.length > 200) errors.push({ field: 'email', code: 'required' });
+  if (typeof body.password !== 'string' || !body.password || body.password.length > 200) errors.push({ field: 'password', code: 'required' });
   if (errors.length) return { ok: false, errors };
-  return { ok: true, value: { email: (body.email as string).trim().toLowerCase(), password: body.password as string } };
+  return { ok: true, value: { email, password: body.password as string } };
 }
 
 export function parseRetry(body: unknown): Parsed<RetryInput> {

@@ -1,0 +1,785 @@
+{
+  "commit_sha": "52d9f54a38095713f0f08b948ba64031aeed3a88",
+  "intention_page": "intention/002-bounded-retry-worker.md",
+  "generator_model": "anthropic/claude-opus-4-6",
+  "default_reviewer_model": "moonshotai/kimi-k3.1-pro",
+  "preflight": {
+    "has_intention": true,
+    "has_bdr": true,
+    "has_adr": true,
+    "has_layer1": true,
+    "has_runtime": true,
+    "has_browser_ui": true,
+    "active_catalogs": [
+      "misuse",
+      "ops-and-docs",
+      "owasp"
+    ]
+  },
+  "cells": [
+    {
+      "layer": 0,
+      "lens": "correctness",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "ESCALATE",
+      "findings": [
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": "app/payments.ts",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "intention/001-retry-board.html#Goals",
+          "message": "listPayments hard-caps the board at 200 rows, and no pagination or overflow behavior is shown. Intention 001 promises a workspace board, not a silently truncated one; beyond 200 payments, omitted cards cannot be seen or retried through that list. The intention/BDRs do not decide whether this cutoff is acceptable, so expose the remainder or obtain and record a product decision."
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "file": "BDR.md",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "BDR-003",
+          "message": "The frozen intention still requires BDR-003, but BDR.md Current/Open omits it. BDR-008 only clarifies that button disabling is not the server-side safeguard; it does not supersede the UI constraint. Restore BDR-003 so the decision record does not narrow the frozen promise."
+        },
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": "app/public/app.js",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "BDR-003",
+          "message": "The app.js summary does not establish that Retry remains disabled until its in-flight request settles, and no browser results demonstrate J1's no-overflow, no-clipping, and no-overlap requirement at phone, tablet, and desktop widths. The presence of app.css and an e2e journey filename is not behavioral evidence; these UI promises remain unverified."
+        },
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": "app/validation.ts",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "BDR-004",
+          "message": "The validation summary shows NFC normalization, trimming, an 80-code-point cap, and a mixed-script helper, but not the required rejection matrix for mixed-script words, invisible characters, and bidi controls. BDR-004 therefore cannot be certified from the supplied evidence; inspect enforcement or supply focused validation results rather than relying on the catalog filename."
+        },
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": "app/worker.ts",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "ADR-001",
+          "message": "The summaries show trace exports, job_enqueue, and a worker correlation header, but no supplied trace contents show all request SQL, job_attempt/retry spans, and attempt SQL under the operator's originating correlation ID. They also do not demonstrate the exact one/two/zero retry-span outcomes required by intention 002 J1–J3. The central correlation goal remains unverified."
+        }
+      ]
+    },
+    {
+      "layer": 0,
+      "lens": "history",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "PASS",
+      "findings": []
+    },
+    {
+      "layer": 1,
+      "lens": "correctness",
+      "model": "deterministic-layer1",
+      "status": "PASS",
+      "findings": []
+    },
+    {
+      "layer": 1,
+      "lens": "security",
+      "model": "deterministic-layer1",
+      "status": "FAIL",
+      "findings": [
+        {
+          "severity": "blocker",
+          "action": "CONFORM_LOCALLY",
+          "message": "possible openai-style-key: sk-or-…",
+          "file": ".env",
+          "line": 6,
+          "rule_or_bdr": "secret"
+        }
+      ]
+    },
+    {
+      "layer": 1,
+      "lens": "history",
+      "model": "deterministic-layer1",
+      "status": "PASS",
+      "findings": [
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "message": "quarantined legacy debt 2/2: Legacy print stylesheet predates the oklch token set; any edit must convert it to tokens.",
+          "file": "app/public/legacy/print.css",
+          "rule_or_bdr": "css-raw-color"
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "message": "quarantined legacy debt 1/1: Legacy print stylesheet uses physical margins; any edit must convert it to logical properties.",
+          "file": "app/public/legacy/print.css",
+          "rule_or_bdr": "css-physical-property"
+        }
+      ]
+    },
+    {
+      "layer": 1,
+      "lens": "reversibility",
+      "model": "deterministic-diffstat",
+      "status": "PASS",
+      "findings": [
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "message": "large diff (107 files, +8211/-0); split it so each part reverts cleanly"
+        }
+      ]
+    },
+    {
+      "layer": 2,
+      "lens": "correctness",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "FAIL",
+      "findings": [
+        {
+          "severity": "blocker",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/auth.ts",
+          "line": 16,
+          "correlation_id": "auth-malformed-scrypt",
+          "rule_or_bdr": "verifyPassword must reject wrong passwords",
+          "message": "Hex decoding is permissive and the stored digest controls the derived-key length. For verifyPassword('anything', 'scrypt$salt$zz'), Buffer.from(hex, 'hex') is empty, scryptSync(..., 0) produces an empty buffer, and timingSafeEqual returns true, so a malformed hash accepts any password. Short valid digests also weaken comparison by reducing its length. Require exactly three fields and a 64-hex-character/32-byte digest before deriving, and test malformed scrypt records; the current test covers only a wrong scheme."
+        },
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": "app/auth.ts",
+          "line": 64,
+          "correlation_id": "auth-limiter-live-burst",
+          "rule_or_bdr": "BDR-006",
+          "message": "pruneAt is a scan threshold, not a bound. With many distinct keys in one live window, no entries can be pruned: every subsequent fail call scans the whole map while insertions continue growing it, giving O(n) work per call and unbounded live-entry storage. The burst test spaces keys across 50 seconds, so it does not cover this case. The documentation promises only expired-key pruning; adding a hard cap or live-key eviction changes limiter semantics and needs a BDR decision."
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "file": "tests/unit/auth.test.ts",
+          "line": 21,
+          "correlation_id": "auth-session-ttl-test",
+          "rule_or_bdr": "SESSION_TTL_MS/login expiry contract",
+          "message": "The session test does not pin the promised lifetime or exact boundary: any positive lifetime shorter than SESSION_TTL_MS could pass immediate authentication and the later expiry assertion. Assert session.expiresAt === now + SESSION_TTL_MS, authentication succeeds at expiresAt - 1, and returns null at expiresAt."
+        },
+        {
+          "severity": "blocker",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/payments.ts",
+          "line": 51,
+          "correlation_id": "?",
+          "rule_or_bdr": "BDR-001?",
+          "message": "The idempotency lookup uses truthiness, but the public parameter admits every string. For idempotencyKey === '', replay lookup is skipped while '' is still inserted; repeated calls therefore create separate rows or throw on a uniqueness constraint instead of returning the existing payment with created:false. Use an explicit null check (or consistently normalize empty keys) and add an empty-key replay test."
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/payments.ts",
+          "line": 54,
+          "correlation_id": "?",
+          "rule_or_bdr": "?",
+          "message": "createPayment and requestRetry only promise PaymentView, but obtain it through getPayment and cast away the detail type. This adds a second query and fetches the payment's entire unbounded attempt history on replay, conflict, and queued paths even though attempts are not part of the declared result. A PaymentView-only fetch would avoid that local cost."
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "file": "tests/unit/payments.test.ts",
+          "line": 11,
+          "correlation_id": "?",
+          "rule_or_bdr": "BDR-008?",
+          "message": "Tests do not fully pin the advertised contracts: attempt_count is checked only for being a number, not for exact aggregated values or zero attempts, and the 'atomic transition' test performs sequential calls rather than overlapping retries or a rollback-after-job-insert-failure case. Empty idempotency keys are also untested."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "tests/unit/server.test.ts",
+          "line": 17,
+          "correlation_id": "?",
+          "rule_or_bdr": "?",
+          "message": "Three traversal cases are normalized by WHATWG fetch before transmission: '/../schema.sql' and '/%2e%2e/schema.sql' become '/schema.sql', while '/legacy/../../db.ts' becomes '/db.ts'. Their 404 responses therefore do not demonstrate traversal handling. Send an unnormalized request target with a raw HTTP client, or otherwise verify the path received by the server."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "tests/unit/server.test.ts",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "?",
+          "message": "This unit test does not exercise successful login/logout, login validation or throttling, payment list/create/get/retry, idempotency replay, or the payment 404/409/422 paths. Those route-level behaviors are therefore not pinned here. The 'unknown API routes 404 as JSON' test also asserts only the status, not the JSON error body."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/worker.ts",
+          "line": 119,
+          "correlation_id": "?",
+          "rule_or_bdr": "BDR-002",
+          "message": "The automatic polling loop leaves the promise returned by tick().finally() unhandled. If claimDueJobs or a per-job error handler throws, the finally callback schedules another poll but the derived promise still rejects, causing an unhandled rejection and potentially process termination under Node's default behavior. Give the automatic loop a terminal rejection handler while preserving rejection for direct tick() callers; tests do not exercise this path."
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "file": "tests/unit/worker.test.ts",
+          "line": 61,
+          "correlation_id": "?",
+          "rule_or_bdr": "BDR-002",
+          "message": "The timeout test's every() assertion is vacuous when attempts is empty, and the test does not assert the terminal status or expected attempt count. Add those assertions so the timeout journey cannot pass without recorded timeout attempts and so its bounded-retry behavior is pinned."
+        },
+        {
+          "severity": "blocker",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/acquirer.ts",
+          "line": 49,
+          "correlation_id": "?",
+          "rule_or_bdr": "idempotency",
+          "message": "Idempotency is not atomic across the 5-second await. Two concurrent slow POSTs with the same key can both miss byKey, then append different charges; the second overwrites byKey. Track and share in-flight work per key before awaiting, with cleanup on failure, so retries cannot double-charge."
+        },
+        {
+          "severity": "blocker",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/acquirer.ts",
+          "line": 36,
+          "correlation_id": "?",
+          "rule_or_bdr": "error-path",
+          "message": "JSON.parse('null') succeeds, after which body.reference throws. The async request listener has no outer rejection handling, so this input receives no 400 response and can cause an unhandled rejection/process termination. Validate that the parsed body is a non-null object and handle request-handler errors."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/acquirer.ts",
+          "line": 37,
+          "correlation_id": "?",
+          "rule_or_bdr": "input-validation",
+          "message": "The bad_request validation coerces rather than checks field types: null, '', or false amount_cents values become accepted amount 0, while omitted currency is persisted as the string 'undefined'. Require a numeric integer amount and a string currency before constructing a charge."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/acquirer.ts",
+          "line": 56,
+          "correlation_id": "?",
+          "rule_or_bdr": "startup-error",
+          "message": "startAcquirer has no listen-error rejection path. Failures such as EADDRINUSE emit an unhandled server error instead of rejecting the returned promise. Add a startup error listener and reject, removing the listener after successful startup."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/acquirer.ts",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "unit-tests",
+          "message": "No unit test was found. Amount-mode boundaries, first-call-per-reference transient behavior, replay responses, malformed bodies, startup failure, and concurrent slow-request idempotency are therefore unpinned."
+        },
+        {
+          "severity": "blocker",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/cli.ts",
+          "line": 22,
+          "correlation_id": "cli-doctor-missing-tenants",
+          "rule_or_bdr": "correctness/error-path",
+          "message": "doctor unconditionally queries COUNT(*) from tenants. When that table is absent—a case missing_tables is intended to diagnose—the prepare/get fails before the JSON report or controlled exit 1, and cleanup is skipped. Guard the count when tenants is missing while preserving the report shape."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/cli.ts",
+          "line": 10,
+          "correlation_id": "cli-validation-before-open",
+          "rule_or_bdr": "correctness/error-path",
+          "message": "The database is opened before command validation. For an absent or unknown command, an openDb failure prevents the usage message and exit 2; successful opens still perform unnecessary work for invalid input. Validate the command and arguments before opening the database."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/cli.ts",
+          "line": 1,
+          "correlation_id": "cli-tests-absent",
+          "rule_or_bdr": "correctness/tests",
+          "message": "No unit test was found. Exit codes, --db fallback and missing-value handling, and doctor's unhealthy paths are unpinned; a doctor test against a database without tenants would expose the blocker."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/db.ts",
+          "line": 10,
+          "message": "Once `DatabaseSync` succeeds, failures from PRAGMA setup, reading or executing `schema.sql`, or `traceDb` bypass `raw.close()`. This leaks the newly opened handle on an error path and can retain file resources or locks. Guard post-construction initialization, close `raw` on failure, and rethrow."
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/db.ts",
+          "line": 8,
+          "message": "No unit test was found. Parent-directory creation, `:memory:` handling, PRAGMA/schema initialization, tracing, and initialization-failure cleanup are therefore not pinned. Add focused tests, including an injected post-open failure that verifies the handle is closed."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/http.ts",
+          "line": 43,
+          "correlation_id": "http-readjson-content-type",
+          "rule_or_bdr": "readJson content-type contract",
+          "message": "The word-boundary regex accepts other media types such as application/json-seq and application/json-patch+json, parsing them instead of returning 415. Match the complete application/json media type while permitting parameters."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/http.ts",
+          "line": 69,
+          "correlation_id": "http-static-filesystem-root",
+          "rule_or_bdr": "serveStatic JSDoc",
+          "message": "The containment check fails when root is a filesystem root. For example, base '/' produces base + sep === '//', so even a valid /index.html is rejected. Use a containment check that handles filesystem roots."
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/http.ts",
+          "line": 26,
+          "correlation_id": "http-sendjson-serialization",
+          "rule_or_bdr": "sendJson error path",
+          "message": "writeHead runs before JSON.stringify. A cyclic or BigInt-containing body therefore throws after response mutation and before res.end, potentially leaving the response unterminated. Serialize before writing headers; undefined also currently produces an empty application/json response."
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/http.ts",
+          "line": 71,
+          "correlation_id": "http-static-buffering",
+          "rule_or_bdr": "local cost",
+          "message": "serveStatic buffers every successful file in full with readFile. Per-request memory is therefore unbounded by file size and multiplies with concurrent requests."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/http.ts",
+          "line": 1,
+          "correlation_id": "http-tests-absent",
+          "rule_or_bdr": "unit-test contract pinning",
+          "message": "No unit test was found. Empty bodies, exact/over-limit sizes, media-type validation, malformed JSON and URI encoding, traversal containment, filesystem-root handling, and serialization failures are not pinned."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/main.ts",
+          "line": 36,
+          "correlation_id": "main-shutdown-drain",
+          "rule_or_bdr": "correctness/shutdown-drain",
+          "message": "Shutdown initiates server.close() and acquirer.close() but never awaits their completion. After worker.stop(), it closes the database while HTTP requests may still be active, then process.exit(0) can truncate pending responses and close callbacks. Await server/acquirer drainage and handle close errors before closing the database or exiting."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/main.ts",
+          "line": 16,
+          "correlation_id": "main-acquirer-port-zero",
+          "rule_or_bdr": "correctness/port-boundary",
+          "message": "The embedded acquirer URL uses the requested port rather than the bound address. With ACQUIRER_PORT=0, or an empty value converted by Number('') to 0, an ephemeral listen can succeed while the worker receives http://127.0.0.1:0. Use the bound server's actual port or reject zero, empty, and invalid numeric configuration before startup."
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/main.ts",
+          "line": 1,
+          "correlation_id": "main-tests-missing",
+          "rule_or_bdr": "testing/contract",
+          "message": "No unit test was found. Environment default/override branches, embedded acquirer wiring, SEED gating, numeric boundaries, and signal-shutdown ordering are not pinned."
+        },
+        {
+          "severity": "blocker",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/public/app.js",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "BDR-001?",
+          "message": "No unit test was found for this module, so its session-validation, polling, retry, idempotency, and error-path contracts are not pinned. In particular, the record idempotency key is retained after network failure (allowing safe resubmission) but is also retained after non-success HTTP responses such as 422/500; corrected or changed submissions can therefore reuse a key for a different payload. Add tests and define/reset key lifecycle consistently with the intended idempotency contract."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/public/app.js",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "BDR-004?",
+          "message": "refresh() assumes data.payments is iterable and each status maps to an existing list; malformed successful responses or an unknown column cause a rejected refresh. Polling catches and silently stops, while boot's initial enterBoard path can fall back to login despite a valid session. Validate response shape and keep polling/error handling explicit."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/public/app.js",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "BDR-008?",
+          "message": "A 401 during enterBoard/refresh shows login, but enterBoard can subsequently show the board or refresh can continue rendering because api() does not signal the authentication transition. For example, a 401 GET /api/me returns early to login safely, but a 401 GET /api/payments merely returns; concurrent retry/record finally blocks can also refresh after logout. Guard async completions against session/view changes."
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/public/app.js",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "BDR-001?",
+          "message": "onRecord's catch says 'nothing recorded yet', but a network failure can occur after the server accepted the request. The retained idempotency key may make resubmission safe, but the message overstates certainty; use 'not confirmed' wording and test this path."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/seed.ts",
+          "line": 21,
+          "correlation_id": "app-seed-missing-tests",
+          "rule_or_bdr": "unit tests pin the contract",
+          "message": "No unit test was found. The empty-database seed, non-empty-database false/no-op path, expired-session row, timestamp spacing, and exception/rollback behavior are therefore not pinned by tests."
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/trace.ts",
+          "line": 3,
+          "rule_or_bdr": "unit-test contract coverage",
+          "message": "No unit test was found for this module, so the shown test evidence does not pin its public re-export surface. A small import/export test would protect against accidental contract drift."
+        },
+        {
+          "severity": "blocker",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/validation.ts",
+          "line": 56,
+          "correlation_id": "validation-login-empty",
+          "rule_or_bdr": "BDR-005",
+          "message": "parseLogin({email:'',password:''}) returns ok:true; a whitespace-only email also passes and is then normalized to ''. The checks labeled 'required' enforce only type and maximum length, allowing blank credentials into LoginInput. Reject an empty normalized email and empty password, and add parseLogin tests—the unit test currently never imports or exercises it."
+        },
+        {
+          "severity": "warning",
+          "action": "CONFORM_LOCALLY",
+          "file": "app/validation.ts",
+          "line": 9,
+          "correlation_id": "validation-bidi-isolates",
+          "rule_or_bdr": "BDR-004",
+          "message": "INVISIBLE covers U+202A–U+202E but omits bidi isolate controls U+2066–U+2069. Consequently parseCustomer('\\u2066Acme\\u2069') succeeds, and parseRetry accepts these controls in note, bypassing the module's invisible/bidi rejection. Extend the character class and add regression cases."
+        }
+      ]
+    },
+    {
+      "layer": 2,
+      "lens": "security",
+      "model": "minimax/minimax-m4",
+      "status": "UNVERIFIED",
+      "findings": [
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "message": "reviewer call failed for app/auth.ts: The operation was aborted due to timeout"
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "message": "reviewer call failed for app/payments.ts: The operation was aborted due to timeout"
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "message": "reviewer call failed for app/server.ts: The operation was aborted due to timeout"
+        },
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "message": "reviewer call failed for app/worker.ts: The operation was aborted due to timeout"
+        }
+      ]
+    },
+    {
+      "layer": 2,
+      "lens": "history",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "ESCALATE",
+      "findings": [
+        {
+          "severity": "note",
+          "action": "ESCALATE_LAYER_0",
+          "file": "app/payments.ts",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "file-history",
+          "message": "The supplied history contains only the initial reference-implementation commit (1a40df7), with no earlier fix or change diff. Whether this change undoes a deliberate earlier fix therefore cannot be assessed from the provided evidence."
+        }
+      ]
+    },
+    {
+      "layer": 2,
+      "lens": "reversibility",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "ESCALATE",
+      "findings": [
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": "app/payments.ts",
+          "line": 78,
+          "correlation_id": "?",
+          "rule_or_bdr": "reversibility",
+          "message": "requestRetry sets last_error to NULL while transitioning the payment. The shown code does not preserve the previous error value, so this diagnostic data cannot be restored through the module. Leave last_error unchanged until a subsequent attempt result or record it before updating, and add a retention test. The intended failed/abandoned-to-queued status transition itself is preserved."
+        },
+        {
+          "severity": "note",
+          "action": "ESCALATE_LAYER_0",
+          "file": "app/server.ts",
+          "line": 39,
+          "correlation_id": "?",
+          "rule_or_bdr": "reversibility",
+          "message": "The module delegates all apparent persistent writes to logout (line 39), createPayment (line 56), and requestRetry (line 72). Their implementations and the schema are not shown, and the supplied test exercises none of these routes, so the evidence cannot establish whether stored state is deleted, overwritten, or recoverable. No irreversible operation is directly visible in this file."
+        }
+      ]
+    },
+    {
+      "layer": 3,
+      "lens": "correctness",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "PASS",
+      "findings": []
+    },
+    {
+      "layer": 3,
+      "lens": "security",
+      "model": "minimax/minimax-m4",
+      "status": "UNVERIFIED",
+      "findings": [
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "message": "reviewer call failed: The operation was aborted due to timeout"
+        }
+      ]
+    },
+    {
+      "layer": 3,
+      "lens": "history",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "PASS",
+      "findings": []
+    },
+    {
+      "layer": 3,
+      "lens": "reversibility",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "ESCALATE",
+      "findings": [
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": "app/worker.ts",
+          "line": 15,
+          "message": "If old/new instances share the DB, starting the new worker resets the old worker's running jobs to pending; jobs has no owner/lease, so active work can be claimed again. Acquirer idempotency does not protect local attempt/payment writes. Side-by-side deployment is unsafe unless recovery is externally serialized; no such deployment constraint is shown."
+        },
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": "app/schema.sql",
+          "line": 1,
+          "rule_or_bdr": "BDR-008",
+          "message": "The shown migrate/openDb path only executes CREATE ... IF NOT EXISTS DDL; it does not reconcile existing table definitions. The partial unique open-job index also has no shown cleanup for pre-existing duplicates. Without the prior schema and supported upgrade/downgrade policy, a safe migration cannot be determined."
+        },
+        {
+          "severity": "note",
+          "action": "ESCALATE_LAYER_0",
+          "file": "intention-loop.config.json",
+          "line": 1,
+          "message": "Only current API exports/routes and environment files are supplied. Previous response shapes, route behavior, and configuration defaults are absent, so old-client and old-config compatibility cannot be assessed."
+        }
+      ]
+    },
+    {
+      "layer": 4,
+      "lens": "correctness",
+      "model": "deterministic-trace-budget",
+      "status": "PASS",
+      "findings": [
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "message": "15 scenario traces, 1345 spans checked against budgets and schema"
+        }
+      ]
+    },
+    {
+      "layer": 4,
+      "lens": "correctness",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "PASS",
+      "findings": []
+    },
+    {
+      "layer": 4,
+      "lens": "security",
+      "model": "deterministic-trace-budget",
+      "status": "PASS",
+      "findings": []
+    },
+    {
+      "layer": 4,
+      "lens": "security",
+      "model": "minimax/minimax-m4",
+      "status": "ESCALATE",
+      "findings": [
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": "?",
+          "line": 1,
+          "correlation_id": "owasp_auth-expiry-and-burst_mxiyb7j9",
+          "rule_or_bdr": "?",
+          "message": "The auth-burst digest reports 41 request_in spans but no rate-limit decision, 429 result, budget, or keying policy. The double-submit run reports 61 requests and 190 SQL spans without limiter evidence. This does not prove limits are absent, but conformance cannot be established and no BDR supplies acceptable limits."
+        },
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": "?",
+          "line": 1,
+          "correlation_id": "misuse_double-submit_mxiyb7j9",
+          "rule_or_bdr": "?",
+          "message": "No request-body sizes, payload caps, rejection behavior, server concurrency, CPU/memory, queue capacity, or storage bounds are reported. Browser heap and long-task measurements do not establish protection from oversized payloads or server-side exhaustion. No BDR specifies the required bounds."
+        },
+        {
+          "severity": "note",
+          "action": "ESCALATE_LAYER_0",
+          "file": ".logs/runs/misuse_mid-flight-drop_mxiyb7j9.jsonl",
+          "line": 1,
+          "correlation_id": "misuse_mid-flight-drop_mxiyb7j9",
+          "rule_or_bdr": "?",
+          "message": "Shown traces persist payment identifiers in job metadata and URLs, including entity=payment:12 and /api/payments/11/retry. No data-classification, redaction, retention, or log-access requirements are supplied, so their required handling is unresolved. No credential or request-body values are shown."
+        }
+      ]
+    },
+    {
+      "layer": 4,
+      "lens": "history",
+      "model": "deterministic-reinforce",
+      "status": "PASS",
+      "findings": [
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "message": "INC-001: gate flags its captured trace and doors are wired (prove with npm run reinforce)",
+          "rule_or_bdr": "INC-001"
+        }
+      ]
+    },
+    {
+      "layer": 4,
+      "lens": "history",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "ESCALATE",
+      "findings": [
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": ".logs/runs/misuse_double-submit_mxiyb7j9.jsonl",
+          "line": 1,
+          "correlation_id": "misuse_double-submit_mxiyb7j9",
+          "rule_or_bdr": "INC-001 / BDR-003",
+          "message": "This is the same payment-retry/double-submit pattern as INC-001. The excerpt covers a fast duplicate: payment:8 receives 202 then 409, with one enqueue and one acquirer call. It does not recreate INC-001's slow-connection, late-request-body interleaving; the shown retries arrive about 2 ms apart. The partial unique index covers open jobs, but the supplied facts do not establish the retry route's read/body/write ordering or behavior when a stale second writer arrives after the first job closes. Recurrence therefore cannot be determined without an incident-shaped runtime trace."
+        }
+      ]
+    },
+    {
+      "layer": 4,
+      "lens": "reversibility",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "ESCALATE",
+      "findings": [
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": "?",
+          "line": 1,
+          "correlation_id": "002-bounded-retry-worker_J2_mxiyb7j9",
+          "rule_or_bdr": "?",
+          "message": "The traces demonstrate retry/worker activity and a configurable retry base delay, but show no enable/disable setting, flag, or off-mode run. The supplied intention/BDR evidence does not define kill-switch semantics, so whether the new behavior can be disabled without redeploy cannot be determined."
+        }
+      ]
+    },
+    {
+      "layer": 5,
+      "lens": "correctness",
+      "model": "deterministic-catalog-replay",
+      "status": "PASS",
+      "findings": [
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "message": "journeys 6/6 and ops-and-docs 2/2 passed on chromium 149.0.7827.55 (launch)"
+        }
+      ]
+    },
+    {
+      "layer": 5,
+      "lens": "correctness",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "PASS",
+      "findings": []
+    },
+    {
+      "layer": 5,
+      "lens": "security",
+      "model": "deterministic-catalog-replay",
+      "status": "PASS",
+      "findings": [
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "message": "owasp 3/3 and misuse 4/4 passed"
+        }
+      ]
+    },
+    {
+      "layer": 5,
+      "lens": "security",
+      "model": "minimax/minimax-m4",
+      "status": "UNVERIFIED",
+      "findings": [
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "message": "reviewer call failed: The operation was aborted due to timeout"
+        }
+      ]
+    },
+    {
+      "layer": 5,
+      "lens": "history",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "ESCALATE",
+      "findings": [
+        {
+          "severity": "note",
+          "action": "CONFORM_LOCALLY",
+          "file": "incidents/INC-001-double-retry/README.md",
+          "line": 1,
+          "correlation_id": "inc001_prod_ana_7f3a2c",
+          "rule_or_bdr": "BDR-008",
+          "message": "History is not fully verifiable from the supplied evidence. The current double-submit excerpt shows immediate retries about 2 ms apart, 202 then 409, and one enqueue, but no supplied excerpt recreates INC-001's delayed request bodies and no regression/reinforce outcome is included. Provide that outcome or a delayed-body trace before clearing the original double-charge regression; this does not itself demonstrate a current defect."
+        }
+      ]
+    },
+    {
+      "layer": 5,
+      "lens": "reversibility",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "status": "ESCALATE",
+      "findings": [
+        {
+          "severity": "warning",
+          "action": "ESCALATE_LAYER_0",
+          "file": "intention/002-bounded-retry-worker.md",
+          "line": 1,
+          "correlation_id": "?",
+          "rule_or_bdr": "?",
+          "message": "No supplied journey or catalog exercises an application/database rollback or shows the resulting user-visible state and recovery path. Mid-flight-drop covers network interruption, reload, and back/forward, not rollback; startup pending-reset and schema-on-open facts do not by themselves establish clean recovery. The supplied intentions do not define rollback scope or acceptable recovered state, so a human must specify the required semantics and evidence."
+        }
+      ]
+    }
+  ],
+  "summary_status": "ESCALATE_HUMAN"
+}

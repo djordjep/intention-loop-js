@@ -45,10 +45,11 @@ export function getPayment(db: Db, tenantId: string, id: number): (PaymentView &
 }
 
 export function createPayment(
-  db: Db, tenantId: string, input: CreatePaymentInput, idempotencyKey: string | null, now: number,
+  db: Db, tenantId: string, input: CreatePaymentInput, rawKey: string | null, now: number,
 ): { payment: PaymentView; created: boolean } {
+  const idempotencyKey = rawKey || null;
   return db.transaction(() => {
-    if (idempotencyKey) {
+    if (idempotencyKey !== null) {
       const existing = db.prepare('SELECT id FROM payments WHERE tenant_id = ? AND idempotency_key = ?')
         .get<{ id: number }>(tenantId, idempotencyKey);
       if (existing) return { payment: getPayment(db, tenantId, existing.id) as PaymentView, created: false };

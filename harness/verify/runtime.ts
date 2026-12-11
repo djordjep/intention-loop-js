@@ -15,7 +15,7 @@ import { loadIntentions, type Journey } from '../lib/intention.ts';
 import { validator, TRACE_SPAN_SCHEMA } from '../lib/schema.ts';
 import { configureTrace, writeSpan, type Span } from '../logger/index.ts';
 import { attachCdp, cdpMetrics, LONG_TASK_INIT, measureGeometry, openBrowser, type BrowserHandle } from './browser.ts';
-import { checkBudgets, checkNoSecrets, type BudgetViolation } from './trace-budget.ts';
+import { checkBudgets, checkNoSecrets, statusCounts, type BudgetViolation } from './trace-budget.ts';
 import type { ApiOptions, Scenario, ScenarioContext } from './types.ts';
 
 export interface LoadedScenario extends Scenario { file: string; catalog: string | null }
@@ -23,6 +23,7 @@ export interface ScenarioResult {
   id: string; title: string; file: string; catalog: string | null; intention_ref: string | null;
   correlation_id: string; trace_file: string; status: 'PASS' | 'FAIL' | 'SKIPPED'; duration_ms: number;
   error: string | null; span_count: number; span_kinds: Record<string, number>;
+  http_statuses?: Record<number, number>; upstream_statuses?: Record<number, number>;
   schema_errors: string[]; budget_overrides: Partial<Budgets>; budget_violations: BudgetViolation[]; secrets_leaked: string[];
   geometry: Array<Record<string, unknown>>; perf: Array<Record<string, unknown>>;
 }
@@ -222,12 +223,13 @@ async function runScenario(
   const kinds: Record<string, number> = {};
   for (const sp of spans) kinds[sp.kind] = (kinds[sp.kind] ?? 0) + 1;
   if (!spans.length && !error) error = 'no correlated spans: the scenario never reached the runtime';
+  const statuses = statusCounts(spans);
 
   const ok = !error && !schemaErrors.length && !violations.length && !leaked.length;
   return {
     id: s.id, title: s.title, file: s.file, catalog: s.catalog, intention_ref: ref ?? null,
     correlation_id: cid, trace_file: traceFile, status: ok ? 'PASS' : 'FAIL', duration_ms: Date.now() - started,
-    error, span_count: spans.length, span_kinds: kinds, schema_errors: schemaErrors.slice(0, 20),
+    error, span_count: spans.length, span_kinds: kinds, http_statuses: statuses.http, upstream_statuses: statuses.upstream, schema_errors: schemaErrors.slice(0, 20),
     budget_overrides: s.budgets ?? {}, budget_violations: violations, secrets_leaked: leaked,
     geometry: spans.filter((x) => x.kind === 'dom_geometry').map((x) => ({ name: x.name, ...x.meta })),
     perf: spans.filter((x) => x.kind === 'js_profile').map((x) => ({ name: x.name, ...x.meta })),

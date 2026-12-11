@@ -86,7 +86,7 @@ The runner opens its own contexts and never closes your browser. Other switches:
 
 ## Layered review and model routing
 
-`npm run review` writes `.logs/review/verdict.json`, which is validated against `harness/schemas/review-verdict.schema.json` (a byte-identical copy of `intention-loop/porting`). It also writes `.logs/review/report.json` (scope, routing, risk gate, rounds, upward summaries) and one prompt file per cell under `.logs/review/prompts/`.
+`npm run review` writes `.logs/review/verdict.json`, which is validated against `harness/schemas/review-verdict.schema.json` (a byte-identical copy of `intention-loop/porting`). It also writes `.logs/review/report.json` (scope, routing, risk gate, rounds, upward summaries) and one prompt file per cell under `.logs/review/prompts/`. See [`docs/review-showcase/`](docs/review-showcase/README.md) for a captured multi-model OpenRouter run (verdict, timings, upward summaries, and sample Parnas prompt slices).
 
 - **Preflight** detects `intention/`, `BDR.md`, `adr/`, Layer-1 status, fresh `.logs/verify/runtime.json` and traces, browser UI, and active catalogs. Missing or stale evidence makes the affected cells `UNVERIFIED`.
 - **Deterministic cells always run:**
@@ -118,7 +118,8 @@ The runner opens its own contexts and never closes your browser. Other switches:
 | `REVIEW_MODEL` | default independent reviewer model |
 | `REVIEW_SECURITY_MODEL` | optional model routed to every `security` lens cell |
 | `GENERATOR_MODEL` | model that wrote the diff; the review is **refused** (exit 2) if it equals a reviewer model, including across vendor prefixes |
-| `REVIEW_BASE`, `REVIEW_TIMEOUT_MS`, `REVIEW_CONCURRENCY` | diff base ref (default: merge-base with `origin/main`, else `HEAD~1`, else whole tree), per-call timeout, parallel calls |
+| `REVIEW_BASE`, `REVIEW_TIMEOUT_MS`, `REVIEW_CONCURRENCY` | diff base ref (default: merge-base with `origin/main`, else `HEAD~1`, else whole tree), per-call timeout (default 240 s — reasoning models need it), parallel calls |
+| `REVIEW_REASONING_EFFORT` | optional; sent as `reasoning: { effort }` (OpenRouter convention), e.g. `high` |
 
 Put these in `.env` at the repo root (`cp .env.example .env`; gitignored). `npm run start`, `verify:runtime`, `review`, and `reinforce` load it with `node --env-file-if-exists`, and `docker compose` reads it for the `verify` service. Shell variables override the file. `npm test` ignores it.
 

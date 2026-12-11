@@ -9,9 +9,11 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { BDR, fixtureRepo, INTENTION_HTML } from '../lib/fixture.ts';
 import { REVIEW_VERDICT_SCHEMA, validator } from '../lib/schema.ts';
-import { reviewScope, signatures } from './context.ts';
+import type { Span } from '../logger/index.ts';
+import { statusCounts } from '../verify/trace-budget.ts';
+import { intentSlice, reviewScope, runtimeDigest, runtimeSlice, signatures, useSlice, type RuntimeSummary } from './context.ts';
 import { review } from './index.ts';
-import { parseAnswer, routing } from './llm.ts';
+import { chatBody, parseAnswer, routing } from './llm.ts';
 
 const UPSTREAM = join(import.meta.dirname, '..', '..', '..', 'intention-loop', 'porting', 'review-verdict.schema.json');
 const schemas = [REVIEW_VERDICT_SCHEMA, ...(existsSync(UPSTREAM) ? [UPSTREAM] : [])];
@@ -70,6 +72,48 @@ test('reviewer output is held to the verdict schema finding contract', () => {
   assert.match(parseAnswer('{"status":"PASS","findings":[{"severity":"blocker","action":"CONFORM_LOCALLY","message":"x"}]}').errors.join(), /PASS cannot carry/);
   assert.match(parseAnswer('{"status":"OK","findings":[{"severity":"fatal","action":"FIX","message":"x","line":"3"}]}').errors.join(), /status must be.*severity must be.*action must be.*line must be an integer/);
   assert.match(parseAnswer('looks good to me').errors.join(), /not a JSON object/);
+});
+
+test('reasoning reviewers get a 240 s default timeout and an optional reasoning effort', () => {
+  assert.equal(routing(env()).timeoutMs, 240_000);
+  assert.equal(routing(env({ REVIEW_TIMEOUT_MS: '5000' })).timeoutMs, 5000);
+  const msgs = [{ role: 'user', content: 'x' }];
+  assert.equal('reasoning' in chatBody(routing(env()), 'm', msgs, true), false);
+  assert.deepEqual(chatBody(routing(env({ REVIEW_REASONING_EFFORT: 'high' })), 'm', msgs, true).reasoning, { effort: 'high' });
+});
+
+const scenario = (extra: Record<string, unknown> = {}) => ({
+  id: 'misuse/login-burst', title: 't', file: 'f', catalog: 'misuse', intention_ref: null, correlation_id: 'c1', trace_file: 'x.jsonl',
+  status: 'PASS', duration_ms: 1, error: null, span_count: 3, span_kinds: { request_out: 3 }, schema_errors: [], budget_overrides: {},
+  budget_violations: [], secrets_leaked: [], geometry: [], perf: [], ...extra,
+}) as unknown as RuntimeSummary['scenarios'][number];
+const summaryOf = (...scenarios: RuntimeSummary['scenarios']): RuntimeSummary => ({
+  status: 'PASS', finished_at: '', partial: false, runtime_mode: 'api', browser: null, active_catalogs: [], journeys: [], uncovered_journeys: [], scenarios,
+});
+
+test('Layer-4 digest shows HTTP status counts per scenario (rate limiting is visible without payloads)', () => {
+  const spans = [
+    { source: 'http', kind: 'request_out', status: 200 }, { source: 'http', kind: 'request_out', status: 429 }, { source: 'http', kind: 'request_out', status: 429 },
+    { source: 'worker', kind: 'request_out', status: 503 }, { source: 'http', kind: 'sql_query' },
+  ] as unknown as Span[];
+  assert.deepEqual(statusCounts(spans), { http: { 200: 1, 429: 2 }, upstream: { 503: 1 } });
+  const digest = runtimeDigest(summaryOf(scenario({ http_statuses: { 200: 1, 401: 5, 429: 35 }, upstream_statuses: { 503: 1 } }), scenario({ id: 'old' })));
+  assert.match(digest, /statuses: 200=1 401=5 429=35/);
+  assert.match(digest, /upstream statuses: 503=1/);
+});
+
+test('history slices carry the deterministic reinforce status; Layer 0 sees Superseded BDRs and upward L3-L5 facts', () => {
+  const cfg = fixtureRepo(FILES);
+  const reinforceStatus = 'INC-001 LOCKED: gate flags its captured trace';
+  const summary = summaryOf(scenario());
+  assert.match(runtimeSlice(cfg, summary, '', true, reinforceStatus), /INC-001 LOCKED/);
+  assert.doesNotMatch(runtimeSlice(cfg, summary, '', false, reinforceStatus), /INC-001 LOCKED/, 'only the history lens reads incident history');
+  assert.match(useSlice(cfg, [], summary, '', true, reinforceStatus), /INC-001 LOCKED/);
+
+  const scope = { base: null, head: 'h', changed: ['intention/001-pay.html'], added: 1, removed: 0, fingerprint: 'f' };
+  const l0 = intentSlice(cfg, scope, [], new Map(), { layer3: 'L3-FACT', layer4: 'L4-FACT', layer5: 'L5-FACT' });
+  assert.match(l0, /BDR-000 -> superseded by BDR-001/);
+  for (const fact of ['L3-FACT', 'L4-FACT', 'L5-FACT']) assert.ok(l0.includes(fact), fact);
 });
 
 test('signature extraction never leaks a function body (Layer-3 readers see contracts only)', () => {

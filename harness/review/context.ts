@@ -186,11 +186,14 @@ export function runtimeDigest(summary: RuntimeSummary): string {
   const out: string[] = [`run status ${summary.status}, mode ${summary.runtime_mode}, browser ${summary.browser ? `${summary.browser.engine} ${summary.browser.version} (${summary.browser.mode})` : 'none'}`];
   for (const s of summary.scenarios) {
     const kinds = Object.entries(s.span_kinds).map(([k, n]) => `${k}=${n}`).join(' ');
+    const counts = (c: Record<number, number> | undefined): string => Object.entries(c ?? {}).map(([k, n]) => `${k}=${n}`).join(' ');
     const geo = s.geometry.map((g) => `${g.viewport ?? g.name}: overflow ${g.overflow_nodes} clipped ${g.clipped_nodes} overlap ${g.overlapping_targets} small ${g.small_targets ?? 0}`);
     const perf = s.perf.map((p) => `${p.name}: long_tasks ${p.long_tasks} max ${p.max_long_task_ms}ms script ${p.ScriptDuration_ms ?? '?'}ms task ${p.TaskDuration_ms ?? '?'}ms heap ${p.JSHeapUsedSize ?? '?'}B`);
     out.push([
       `## ${s.id} [${s.status}] correlation ${s.correlation_id} intention ${s.intention_ref ?? '-'}`,
       `spans: ${kinds}`,
+      counts(s.http_statuses) ? `statuses: ${counts(s.http_statuses)}` : '',
+      counts(s.upstream_statuses) ? `upstream statuses: ${counts(s.upstream_statuses)}` : '',
       s.error ? `error: ${s.error}` : '',
       ...s.budget_violations.map((v) => `budget ${v.rule}: ${v.message}`),
       ...(geo.length ? ['geometry:', ...geo.slice(0, 6).map((g) => `  ${g}`)] : []),
@@ -210,15 +213,18 @@ export function traceExcerpt(root: string, traceFile: string, maxLines = 60): st
     .join('\n');
 }
 
-export function runtimeSlice(cfg: HarnessConfig, summary: RuntimeSummary, upward: string, withHistory: boolean): string {
+export function runtimeSlice(cfg: HarnessConfig, summary: RuntimeSummary, upward: string, withHistory: boolean, reinforce = ''): string {
   const parts = [block('runtime digest (.logs/runs/*.jsonl + CDP)', runtimeDigest(summary))];
   const hot = summary.scenarios.filter((s) => s.span_kinds.job_enqueue || s.span_kinds.retry).slice(0, 2);
   for (const s of hot) parts.push(block(`trace excerpt ${s.trace_file}`, traceExcerpt(cfg.root, s.trace_file)));
   if (upward) parts.push(block('upward wiring facts (Layer 3)', upward));
-  if (withHistory) parts.push(block('previous incidents', incidentDigest(cfg)));
+  if (withHistory) {
+    parts.push(block('previous incidents', incidentDigest(cfg)));
+    if (reinforce) parts.push(block('deterministic reinforce status (incident doors, verified this run)', reinforce));
+  }
   return clip(parts.join('\n\n'));
 }
-export const RUNTIME_READS = 'a digest of correlation traces (span counts, SQL per request, retries, budgets, DOM geometry, CDP metrics) and facts passed up from Layer 3';
+export const RUNTIME_READS = 'a digest of correlation traces (span counts, HTTP status counts, SQL per request, retries, budgets, DOM geometry, CDP metrics) and facts passed up from Layer 3';
 export const RUNTIME_HIDDEN = 'source code, unit tests, the diff';
 
 function incidentDigest(cfg: HarnessConfig): string {
@@ -242,21 +248,27 @@ function intentionText(i: Intention): string {
 }
 
 /** Layer 0: the frozen intention + ledger + what the diff claims to touch. */
-export function intentSlice(cfg: HarnessConfig, scope: Scope, pages: Intention[], leafContracts: Map<string, string>): string {
+export function intentSlice(
+  cfg: HarnessConfig, scope: Scope, pages: Intention[], leafContracts: Map<string, string>,
+  upward: { layer3?: string; layer4?: string; layer5?: string } = {},
+): string {
   const ledger = bdrSections(cfg.root, cfg.bdr);
   const parts = [
     ...pages.map((p) => block(`intention ${p.file}`, intentionText(p))),
-    block(`${cfg.bdr} Current + Open`, ledger ? `${ledger.current}\n\nOpen:\n${ledger.open}` : '(no BDR.md)'),
+    block(`${cfg.bdr} Current + Open + Superseded`, ledger ? `${ledger.current}\n\nOpen:\n${ledger.open}\n\nSuperseded:\n${ledger.superseded}` : '(no BDR.md)'),
     block('diff summary', `base ${scope.base ?? '(none: whole tree)'}; ${scope.changed.length} files, +${scope.added}/-${scope.removed}\n${scope.changed.join('\n')}`),
   ];
   if (leafContracts.size) parts.push(block('upward module summaries', [...leafContracts].map(([f, c]) => `- ${f}: ${c}`).join('\n')));
+  if (upward.layer3) parts.push(block('upward wiring facts (Layer 3)', upward.layer3));
+  if (upward.layer4) parts.push(block('upward runtime facts (Layer 4)', upward.layer4));
+  if (upward.layer5) parts.push(block('upward use facts (Layer 5)', upward.layer5));
   return clip(parts.join('\n\n'));
 }
-export const INTENT_READS = 'the frozen intention page(s) in scope, BDR.md Current/Open, the changed-file list, and module summaries';
+export const INTENT_READS = 'the frozen intention page(s) in scope, BDR.md Current/Open/Superseded, the changed-file list, module summaries, and facts passed up from Layers 3-5';
 export const INTENT_HIDDEN = 'code bodies, traces, unit tests';
 
 /** Layer 5: journeys + README + catalog outcomes + upward runtime facts. */
-export function useSlice(cfg: HarnessConfig, pages: Intention[], summary: RuntimeSummary | null, upward: string, withHistory: boolean): string {
+export function useSlice(cfg: HarnessConfig, pages: Intention[], summary: RuntimeSummary | null, upward: string, withHistory: boolean, reinforce = ''): string {
   const journeys = pages.length ? pages : loadIntentions(cfg.root, cfg.intentionDir);
   const parts = journeys.map((p) => block(`journeys ${p.file}`, p.journeys.map((j) => `- ${j.ref} ${j.title}: ${j.text.replace(/\s+/g, ' ').slice(0, 800)}`).join('\n')));
   if (existsSync(join(cfg.root, 'README.md'))) parts.push(block('README.md', clip(read(cfg, 'README.md'), 20_000)));
@@ -268,6 +280,7 @@ export function useSlice(cfg: HarnessConfig, pages: Intention[], summary: Runtim
   if (withHistory) {
     const ledger = bdrSections(cfg.root, cfg.bdr);
     if (ledger) parts.push(block(`${cfg.bdr} Current + Superseded`, `${ledger.current}\n\nSuperseded:\n${ledger.superseded}`));
+    if (reinforce) parts.push(block('deterministic reinforce status (incident doors, verified this run)', reinforce));
   }
   return clip(parts.join('\n\n'));
 }

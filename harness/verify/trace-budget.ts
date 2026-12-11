@@ -79,6 +79,17 @@ export function checkBudgets(spans: Span[], b: Budgets): BudgetViolation[] {
   return out;
 }
 
+/** HTTP status counts: responses the app served (source http) vs calls it made upstream. */
+export function statusCounts(spans: Span[]): { http: Record<number, number>; upstream: Record<number, number> } {
+  const out = { http: {} as Record<number, number>, upstream: {} as Record<number, number> };
+  for (const s of spans) {
+    if (s.kind !== 'request_out' || typeof s.status !== 'number') continue;
+    const bucket = s.source === 'http' ? out.http : out.upstream;
+    bucket[s.status] = (bucket[s.status] ?? 0) + 1;
+  }
+  return out;
+}
+
 export function checkNoSecrets(rawTrace: string, secrets: string[]): string[] {
   return secrets.filter((s) => s.length >= 8 && rawTrace.includes(s)).map((s) => `${s.slice(0, 4)}…`);
 }

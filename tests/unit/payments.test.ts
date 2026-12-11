@@ -26,6 +26,16 @@ test('create is idempotent per tenant + key', () => {
   assert.equal(createPayment(db, 'globex', input, 'key-12345678', 3).created, true, 'keys are per tenant');
 });
 
+test('an empty idempotency key is treated as no key, not as a shared key', () => {
+  const db = seededDb();
+  const input = { customer: 'Blank Key BV', amount_cents: 501, currency: 'EUR' as const };
+  const a = createPayment(db, 'acme', input, '', 1);
+  const b = createPayment(db, 'acme', input, '', 2);
+  assert.equal(a.created && b.created, true);
+  assert.notEqual(a.payment.id, b.payment.id);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM payments WHERE idempotency_key = ''").get<{ n: number }>()?.n, 0);
+});
+
 test('retry is an atomic transition: second request conflicts, foreign tenant is not found', () => {
   const db = seededDb();
   const { payment } = createPayment(db, 'acme', { customer: 'Atomic Oy', amount_cents: 700, currency: 'EUR' }, null, 1);

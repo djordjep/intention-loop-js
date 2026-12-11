@@ -1,7 +1,7 @@
 // Intention: intention/001-retry-board.html#constraints | BDR-004 | BDR-005
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hasMixedScriptWord, parseCreatePayment, parseCustomer, parseRetry } from '../../app/validation.ts';
+import { hasMixedScriptWord, parseCreatePayment, parseCustomer, parseLogin, parseRetry } from '../../app/validation.ts';
 
 test('customer names: single scripts pass, NFC-normalized', () => {
   assert.equal(parseCustomer('Иван Петров').value, 'Иван Петров');
@@ -18,6 +18,10 @@ test('customer names: homoglyph, invisible, bidi, and length violations', () => 
   assert.equal(parseCustomer('').error, 'length');
   assert.equal(parseCustomer('x'.repeat(81)).error, 'length');
   assert.equal(parseCustomer(42).error, 'required');
+  for (const ch of ['\u2066', '\u2067', '\u2068', '\u2069']) {
+    assert.equal(parseCustomer(`${ch}Acme\u2069`).error, 'invisible_character', `U+${ch.codePointAt(0)!.toString(16)}`);
+  }
+  assert.equal(parseRetry({ note: 'ok\u2067' }).ok, false, 'bidi isolates are refused in notes too');
   assert.equal(hasMixedScriptWord('Acme Иван'), false, 'different words may use different scripts');
 });
 
@@ -31,6 +35,18 @@ test('create payment: strict DTO rejects unknown keys and bad amounts', () => {
   assert.equal(parseCreatePayment({ customer: 'A', amount_cents: 1, currency: 'GBP' }).ok, false);
   assert.equal(parseCreatePayment({ customer: 'A', amount_cents: 1, currency: 'EUR', tenant_id: 'globex' }).ok, false);
   assert.equal(parseCreatePayment([]).ok, false);
+});
+
+test('login body: trimmed lower-cased email, both fields non-empty', () => {
+  assert.deepEqual(parseLogin({ email: '  Ana@Acme.Test ', password: 'pw' }), { ok: true, value: { email: 'ana@acme.test', password: 'pw' } });
+  const blank = parseLogin({ email: '   ', password: '' });
+  assert.equal(blank.ok, false);
+  assert.deepEqual(blank.ok ? [] : blank.errors.map((e) => e.field).sort(), ['email', 'password']);
+  assert.equal(parseLogin({ email: 'a@b.test', password: '' }).ok, false);
+  assert.equal(parseLogin({ email: '', password: 'pw' }).ok, false);
+  assert.equal(parseLogin({ email: 'a@b.test' }).ok, false);
+  assert.equal(parseLogin({ email: 'a@b.test', password: 'pw', tenant: 'globex' }).ok, false);
+  assert.equal(parseLogin({ email: 'a@b.test', password: 'x'.repeat(201) }).ok, false);
 });
 
 test('retry body: optional bounded note', () => {

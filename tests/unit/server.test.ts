@@ -1,5 +1,6 @@
 // Intention: intention/001-retry-board.html#constraints | BDR-001 | ADR-002
 import assert from 'node:assert/strict';
+import { request } from 'node:http';
 import { after, before, test } from 'node:test';
 import type { Db } from '../../app/db.ts';
 import { loginToken, seededDb, startApp } from '../helpers.ts';
@@ -16,6 +17,18 @@ test('static files are served with security headers; traversal is refused', asyn
   assert.equal(index.headers.get('x-content-type-options'), 'nosniff');
   for (const path of ['/../schema.sql', '/%2e%2e/schema.sql', '/..%2fserver.ts', '/legacy/../../db.ts']) {
     assert.equal((await fetch(`${app.url}${path}`)).status, 404, path);
+  }
+});
+
+test('unnormalized traversal sent raw on the wire is refused', async () => {
+  // fetch() resolves dot segments client-side; node:http sends the path verbatim.
+  const { port } = new URL(app.url);
+  for (const path of ['/../schema.sql', '/../../package.json', '/legacy/../../db.ts', '/..\\schema.sql']) {
+    const status = await new Promise<number>((resolve, reject) => {
+      request({ host: '127.0.0.1', port: Number(port), path, method: 'GET' }, (res) => { res.resume(); resolve(res.statusCode ?? 0); })
+        .on('error', reject).end();
+    });
+    assert.equal(status, 404, path);
   }
 });
 

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { loadConfig, outPath, type HarnessConfig } from '../lib/config.ts';
 import { matchesAny, readText, walk } from '../lib/files.ts';
 import { loadIntentions } from '../lib/intention.ts';
-import { git, MAIN_BRANCHES, mergeBases, run } from '../lib/proc.ts';
+import { git, gitIgnored, MAIN_BRANCHES, mergeBases, run } from '../lib/proc.ts';
 import { checkBoundaries, checkCss, checkPatterns, checkProvenance, checkSecrets, type Violation } from './layer1-rules.ts';
 
 export interface BaselineEntry { file: string; rule: string; count: number; reason: string; since?: string }
@@ -108,8 +108,11 @@ export async function runLayer1(cfg: HarnessConfig, opts: { updateBaseline?: boo
   checks.push(timed('import-boundaries', () => sources.flatMap((f) => checkBoundaries(f, readText(root, f), layer1.boundaries))));
   checks.push(timed('unsafe-patterns', () => files.filter((f) => !BINARY.test(f))
     .flatMap((f) => checkPatterns(f, readText(root, f), layer1.unsafePatterns))));
-  checks.push(timed('secret-scan', () => files.filter((f) => !BINARY.test(f) && !matchesAny(f, layer1.secretScan.exclude))
-    .flatMap((f) => checkSecrets(f, readText(root, f)))));
+  checks.push(timed('secret-scan', () => {
+    const candidates = files.filter((f) => !BINARY.test(f) && !matchesAny(f, layer1.secretScan.exclude));
+    const ignored = gitIgnored(root, candidates);
+    return candidates.filter((f) => !ignored.has(f)).flatMap((f) => checkSecrets(f, readText(root, f)));
+  }, 'gitignored untracked files (local .env) are skipped'));
   checks.push(timed('adaptive-css-tokens', () => files.filter((f) => matchesAny(f, layer1.css.globs))
     .flatMap((f) => checkCss(f, readText(root, f)))));
   checks.push(timed('provenance-headers', () => files.filter((f) => matchesAny(f, layer1.provenance.globs))

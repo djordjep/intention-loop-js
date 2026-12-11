@@ -196,7 +196,7 @@ async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Prom
 export interface LlmPlan { fullGrid: boolean; highRisk: string[]; skipped: string[] }
 
 export async function llmCells(
-  cfg: HarnessConfig, scope: Scope, r: Routing, rt: RuntimeEvidence, promptDir: string,
+  cfg: HarnessConfig, scope: Scope, r: Routing, rt: RuntimeEvidence, promptDir: string, reinforce = '',
 ): Promise<{ cells: Cell[]; calls: CallLog[]; plan: LlmPlan; upward: Record<string, string> }> {
   const { picked, dropped } = leaves(cfg, scope);
   const pages = intentionsInScope(cfg, scope);
@@ -264,7 +264,7 @@ export async function llmCells(
   if (rt.usable && rt.summary) {
     const summary = rt.summary;
     const l4 = await exec(lensesFor(fullGrid).map((lens): Job => ({
-      layer: 4, lens, reads: RUNTIME_READS, hidden: RUNTIME_HIDDEN, slice: runtimeSlice(cfg, summary, l3up, lens === 'history'),
+      layer: 4, lens, reads: RUNTIME_READS, hidden: RUNTIME_HIDDEN, slice: runtimeSlice(cfg, summary, l3up, lens === 'history', reinforce),
     })));
     emit(4, l4);
     l4up = upwardOf(l4) || `runtime ${summary.status}: ${summary.scenarios.length} scenarios; budget violations ${summary.scenarios.reduce((n, s) => n + s.budget_violations.length, 0)}`;
@@ -274,20 +274,21 @@ export async function llmCells(
 
   // Layer 5: use — journeys, README, catalog outcomes, runtime facts.
   const l5 = await exec(lensesFor(fullGrid).map((lens): Job => ({
-    layer: 5, lens, reads: USE_READS, hidden: USE_HIDDEN, slice: useSlice(cfg, pages, rt.usable ? rt.summary : null, l4up, lens === 'history'),
+    layer: 5, lens, reads: USE_READS, hidden: USE_HIDDEN, slice: useSlice(cfg, pages, rt.usable ? rt.summary : null, l4up, lens === 'history', reinforce),
   })));
   emit(5, l5);
+  const l5up = upwardOf(l5);
 
   // Layer 0: does the diff match the frozen intention? Only when an intention page is in scope.
   if (pages.length) {
     const l0 = await exec((['correctness', 'history'] as Lens[]).map((lens): Job => ({
-      layer: 0, lens, reads: INTENT_READS, hidden: INTENT_HIDDEN, slice: intentSlice(cfg, scope, pages, leafContracts),
+      layer: 0, lens, reads: INTENT_READS, hidden: INTENT_HIDDEN, slice: intentSlice(cfg, scope, pages, leafContracts, { layer3: l3up, layer4: l4up, layer5: l5up }),
     })));
     emit(0, l0);
   } else skipped.push('L0 (no intention page in this diff: routine change)');
   if (!fullGrid) skipped.push('L3-L5 security/history/reversibility (risk gate: no high-risk file or intention page changed)');
 
-  return { cells, calls, plan: { fullGrid, highRisk, skipped }, upward: { layer2: [...leafContracts].map(([f, c]) => `${f}: ${c}`).join('\n'), layer3: l3up, layer4: l4up } };
+  return { cells, calls, plan: { fullGrid, highRisk, skipped }, upward: { layer2: [...leafContracts].map(([f, c]) => `${f}: ${c}`).join('\n'), layer3: l3up, layer4: l4up, layer5: l5up } };
 }
 
 // ---------- rounds, summary, verdict ----------
@@ -329,9 +330,11 @@ export async function review(cfg: HarnessConfig, opts: { base?: string; intentio
   const rt = runtimeEvidence(cfg);
   const pf = preflight(cfg, layer1, rt);
 
-  const cells: Cell[] = [...layer1Cells(cfg, layer1, scope), ...runtimeCells(cfg, rt), await incidentCell(cfg)];
+  const incidents = await incidentCell(cfg);
+  const cells: Cell[] = [...layer1Cells(cfg, layer1, scope), ...runtimeCells(cfg, rt), incidents];
   if (!pf.has_bdr) cells.push({ layer: 3, lens: 'history', model: 'preflight', status: 'UNVERIFIED', findings: [note(`${cfg.bdr} missing: the History column has no ledger to read`)] });
-  const llm = await llmCells(cfg, scope, r, rt, promptDir);
+  const reinforceStatus = `${incidents.status}\n${incidents.findings.map((f) => `- [${f.severity}] ${f.message}`).join('\n')}`;
+  const llm = await llmCells(cfg, scope, r, rt, promptDir, reinforceStatus);
   cells.push(...llm.cells);
   cells.sort((a, b) => a.layer - b.layer || LENSES.indexOf(a.lens) - LENSES.indexOf(b.lens));
 

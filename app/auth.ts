@@ -7,14 +7,18 @@ export interface Principal { userId: number; tenantId: string; tenantName: strin
 export const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 
 export function hashPassword(password: string, salt = randomBytes(16).toString('hex')): string {
+  if (!salt || salt.includes('$')) throw new Error('hashPassword: salt must be non-empty and must not contain "$"');
   return `scrypt$${salt}$${scryptSync(password, salt, 32).toString('hex')}`;
 }
 
 export function verifyPassword(password: string, stored: string): boolean {
-  const [scheme, salt, hex] = stored.split('$');
-  if (scheme !== 'scrypt' || !salt || !hex) return false;
+  const parts = stored.split('$');
+  if (parts.length !== 3) return false;
+  const [scheme, salt, hex] = parts as [string, string, string];
+  // A short or empty digest would shrink the comparison to nothing; only the 32-byte form is valid.
+  if (scheme !== 'scrypt' || !salt || !/^[0-9a-f]{64}$/i.test(hex)) return false;
   const expected = Buffer.from(hex, 'hex');
-  const actual = scryptSync(password, salt, expected.length);
+  const actual = scryptSync(password, salt, 32);
   return timingSafeEqual(expected, actual);
 }
 
@@ -52,17 +56,24 @@ export function authenticate(db: Db, token: string | null, now: number): Princip
   return { userId: row.user_id, tenantId: row.tenant_id, tenantName: row.tenant_name, email: row.email, name: row.name };
 }
 
-/** Fixed-window limiter on failed logins per key (BDR-006). Expired keys are pruned once the map passes pruneAt. */
+/**
+ * Fixed-window limiter on failed logins per key (BDR-006). Expired keys are pruned once the map passes a
+ * threshold that starts at pruneAt and doubles past whatever survived, so a burst of live keys costs O(n) total.
+ */
 export function createLoginLimiter(maxFailures: number, windowMs: number, pruneAt = 1024) {
   const failures = new Map<string, { count: number; resetAt: number }>();
+  let threshold = pruneAt;
+  let scans = 0;
   return {
     blocked(key: string, now: number): boolean {
       const entry = failures.get(key);
       return !!entry && entry.resetAt > now && entry.count >= maxFailures;
     },
     fail(key: string, now: number): void {
-      if (failures.size >= pruneAt) {
+      if (failures.size >= threshold) {
+        scans++;
         for (const [k, e] of failures) if (e.resetAt <= now) failures.delete(k);
+        threshold = Math.max(pruneAt, failures.size * 2);
       }
       const entry = failures.get(key);
       if (!entry || entry.resetAt <= now) failures.set(key, { count: 1, resetAt: now + windowMs });
@@ -70,5 +81,6 @@ export function createLoginLimiter(maxFailures: number, windowMs: number, pruneA
     },
     reset(key: string): void { failures.delete(key); },
     size(): number { return failures.size; },
+    scans(): number { return scans; },
   };
 }

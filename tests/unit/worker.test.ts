@@ -55,6 +55,42 @@ test('hard decline is not retried', async () => {
   assert.equal(p.attempts.length, 1);
 });
 
+test('a failing poll never leaks an unhandled rejection; direct tick() still rejects', async () => {
+  const broken = seededDb();
+  const leaked: unknown[] = [];
+  const onLeak = (err: unknown) => { leaked.push(err); };
+  process.on('unhandledRejection', onLeak);
+  const worker = startWorker({ db: broken, acquirerUrl, retryBaseMs: 5, timeoutMs: 150, pollMs: 5 });
+  try {
+    broken.raw.close();
+    await new Promise((r) => setTimeout(r, 60));
+    await assert.rejects(worker.tick());
+    assert.deepEqual(leaked, []);
+  } finally {
+    await worker.stop();
+    process.off('unhandledRejection', onLeak);
+  }
+});
+
+test('a job whose failure handler also fails does not leak an unhandled rejection', async () => {
+  const broken = seededDb();
+  const { payment } = createPayment(broken, 'acme', { customer: 'Dies Mid Flight', amount_cents: 20_005, currency: 'EUR' }, null, Date.now());
+  requestRetry(broken, 'acme', payment.id, 'worker_test', null, Date.now());
+  const leaked: unknown[] = [];
+  const onLeak = (err: unknown) => { leaked.push(err); };
+  process.on('unhandledRejection', onLeak);
+  const worker = startWorker({ db: broken, acquirerUrl, retryBaseMs: 5, timeoutMs: 150, pollMs: 5 });
+  try {
+    await new Promise((r) => setTimeout(r, 60));
+    broken.raw.close();
+    await new Promise((r) => setTimeout(r, 250));
+    assert.deepEqual(leaked, []);
+  } finally {
+    await worker.stop();
+    process.off('unhandledRejection', onLeak);
+  }
+});
+
 test('slow upstream is cut off by the timeout', async () => {
   const p = await settle(10_005);
   assert.equal(p.last_error, 'upstream_timeout');

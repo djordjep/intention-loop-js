@@ -24,6 +24,17 @@ export function git(root: string, args: string[]): string | null {
   return res.status === 0 ? res.stdout : null;
 }
 
+/**
+ * The subset of `files` git would ignore. Tracked files are never reported (git applies ignore
+ * rules only to untracked paths), so a force-added secret stays visible. Empty outside a repo.
+ */
+export function gitIgnored(root: string, files: string[]): Set<string> {
+  if (!files.length) return new Set();
+  const res = spawnSync('git', ['check-ignore', '--stdin'], { cwd: root, encoding: 'utf8', input: files.join('\n') });
+  // Exit 1 = nothing ignored; 128 = not a git repo.
+  return new Set(res.status === 0 ? res.stdout.split('\n').filter(Boolean) : []);
+}
+
 /** Integration branches a feature branch is measured against, in preference order. */
 export const MAIN_BRANCHES = ['origin/main', 'main', 'origin/master', 'master'];
 

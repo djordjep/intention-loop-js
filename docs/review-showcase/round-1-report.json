@@ -1,0 +1,482 @@
+{
+  "verdict": "verdict.json",
+  "scope": {
+    "base": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "head": "52d9f54a38095713f0f08b948ba64031aeed3a88",
+    "files": 107,
+    "added": 8211,
+    "removed": 0,
+    "fingerprint": "b7d490cc2f14c6b6"
+  },
+  "routing": {
+    "configured": true,
+    "reason": null,
+    "base_url": "https://openrouter.ai/api/v1",
+    "generator": "anthropic/claude-opus-4-6",
+    "default_model": "moonshotai/kimi-k3.1-pro",
+    "security_model": "minimax/minimax-m4"
+  },
+  "runtime_evidence": {
+    "usable": true,
+    "reason": null
+  },
+  "layer1": {
+    "status": "FAIL",
+    "checks": [
+      {
+        "id": "typecheck",
+        "status": "PASS"
+      },
+      {
+        "id": "import-boundaries",
+        "status": "PASS"
+      },
+      {
+        "id": "unsafe-patterns",
+        "status": "PASS"
+      },
+      {
+        "id": "secret-scan",
+        "status": "FAIL"
+      },
+      {
+        "id": "adaptive-css-tokens",
+        "status": "PASS",
+        "note": "3 legacy violation(s) quarantined by baseline"
+      },
+      {
+        "id": "provenance-headers",
+        "status": "PASS"
+      },
+      {
+        "id": "intention-hooks",
+        "status": "PASS"
+      },
+      {
+        "id": "intention-frozen",
+        "status": "PASS",
+        "note": "frozen = already on main"
+      }
+    ]
+  },
+  "risk_gate": {
+    "fullGrid": true,
+    "highRisk": [
+      "app/auth.ts",
+      "app/payments.ts",
+      "app/server.ts",
+      "app/worker.ts"
+    ],
+    "skipped": []
+  },
+  "round": {
+    "n": 1,
+    "max": 3,
+    "capped": false,
+    "counted": true
+  },
+  "upward_summaries": {
+    "layer2": "app/auth.ts: Exports scrypt password hashing/verification, SHA-256 session-token hashing, login/logout/authenticate, strict Bearer parsing, and an in-memory fixed-window failed-login limiter. Login returns a base64url token and an 8-hour expiry; authentication rejects expiry at expires_at <= now and derives tenant fields from session/user/tenant joins. Password hashing and database calls are synchronous. Limiter pruning scans the map once size >= pruneAt; live entries are not capped. Commit 52d9f54 records limiter pruning as a deliberate review fix. The current createLoginLimiter still prunes expired entries once the map reaches pruneAt, and unit tests cover bounded growth during random-email bursts and preservation of live entries. No later commit is shown. Exports SESSION_TTL_MS (8h), password/token hashing, login/logout, bearer parsing, authentication, and createLoginLimiter. login inserts a session; logout deletes only the session matching the presented token hash, with subsequent authentication required to fail by test. No user or tenant writes appear. Limiter reset and pruning affect only its process-local Map.\napp/payments.ts: Exports tenant-scoped listPayments (one aggregate query, deterministic order, LIMIT 200), getPayment (two queries, full ordered attempt history, undefined for missing/foreign IDs), transactional createPayment (initial failed/recorded_manually), and transactional requestRetry (failed|abandoned→queued, one pending job, trace emission). Mutation results reuse getPayment and fetch attempts. Tests cover sequential idempotency/retry and unique-job constraints, not empty keys or concurrent invocation. Exports listPayments, getPayment, createPayment, requestRetry, and payment/attempt types. Retry atomically changes failed/abandoned payments to queued, inserts a pending job, and emits job_enqueue. Tests cover tenant scoping, idempotent creation, retry conflicts, and unique open jobs. File history contains only commit 1a40df7. Exports listPayments, getPayment, createPayment, and requestRetry. createPayment transactionally inserts tenant-scoped payments and reuses tenant+idempotency-key matches. requestRetry transactionally changes failed/abandoned payments to queued, clears last_error, inserts a pending job, and emits job_enqueue; otherwise it returns conflict or not_found. Tests cover tenant isolation, idempotency, single-job enqueueing, and the open-job unique constraint. Board lists aggregate attempts and cap results at 200.\napp/server.ts: createApp returns a traced async handler with health, login/logout, me, and payment list/create/get/retry routes. Authentication runs before known protected handlers; unmatched /api/* paths return 404 first. Payment ids allow 1–12 digits. Only idempotency keys matching [\\w-]{8,64} are forwarded; others become null. One timestamp is taken per routed request. Matching is a small linear regex scan, repeated for trace naming; no blocking calls or queries in loops are visible. File history contains only commit 1a40df7 (2026-12-11), the initial reference implementation; no earlier deliberate fix or subsequent revert is visible. server.ts exports createApp and AppOptions and routes health, authentication, payments, retries, static content, and errors through traced(handler). Tests cover static traversal and encoding, correlation-ID handling, unknown API routes, and authentication precedence. createApp exposes POST /api/logout, POST /api/payments, and POST /api/payments/:id/retry. Payment creation passes a validated idempotency key or null and returns 201 or 200 according to created; retry returns 202, 409, or 404. There are no DELETE routes or direct database statements in server.ts. Persistence and undo behavior are delegated to unseen auth/payments functions; the supplied unit test does not exercise these mutations.\napp/worker.ts: Exports processJob and startWorker ({stop,tick}). startWorker recovers all running jobs to pending, polls due jobs, claims up to available concurrency (default 4) in a transaction, and stops by clearing the timer and awaiting inflight work. Each job POSTs /charges with a stable payment/job idempotency key, correlation header, and abort timeout; attempt recording and job/payment updates are transactional. Claiming uses one SELECT plus one UPDATE per claimed job; tests use a shared DB and real local acquirer. File history contains only commit 1a40df7, the reference implementation; no earlier fix is visible. worker.ts exports WorkerOptions, processJob, and startWorker. startWorker exposes tick/stop, resets running jobs to pending at startup, and tracks in-flight jobs. Tests cover transient recovery, exactly three attempts during persistent outage, non-retried hard declines, and timeout cutoff. Exports processJob and startWorker. Jobs transition among pending, running, and done; attempt rows are inserted. Payment status, last_error, and updated_at are overwritten, with last_error cleared on success. Orphan jobs are marked done, and startup requeues every running job. No row deletion, truncation, or destructive schema operation appears. Acquirer retries reuse a stable payment/job idempotency key; stop waits for inflight work.\napp/acquirer.ts: Exports startAcquirer(port, host='127.0.0.1'): Promise<Server>. Each server keeps in-memory per-reference counts, charges, and idempotency replays. Routes: GET /healthz, GET /charges?reference=, POST /charges. Mode selection is amount % 100; mode 5 uses a non-blocking 5s timer. Charge lookup filters the full charge array; POST accumulates the entire request body without a size limit. No unit test was provided.\napp/cli.ts: Exports no functions; CLI dispatches migrate, seed, doctor. DB path comes from --db, else DB_PATH, else .data/app.db. openDb runs before command validation. migrate logs success; seed delegates to seedDemo. doctor requires Node >=22.18, checks six tables, unconditionally counts tenants, prints JSON, and exits 1 when unhealthy. Usage and missing-value branches call exit 2. Only the normal path explicitly closes db.raw. No unit tests or queries inside loops are present.\napp/db.ts: `Db` aliases `TracedDb`. `openDb(path: string)` synchronously creates parent directories except for `:memory:`, opens `DatabaseSync`, applies WAL, foreign-key, and 2000 ms busy-timeout PRAGMAs, executes sibling `schema.sql`, and returns `traceDb(raw)`. Setup performs blocking filesystem and SQLite work. No unit tests were supplied.\napp/http.ts: Exports MAX_BODY_BYTES (16,384), HttpError, sendJson, readJson, and serveStatic. readJson maps a zero-byte body to {}, enforces a 16 KiB streamed byte limit, and returns any JSON value. serveStatic serves only four extensions, returns false on path/read failures, and buffers whole files. No unit test for this module was found.\napp/main.ts: Entry point parses environment configuration, starts an embedded acquirer when ACQUIRER_URL is falsy, opens and optionally seeds the DB, starts the worker, then listens over HTTP. SIGTERM/SIGINT initiate HTTP/acquirer close, await worker.stop(), close db.raw, and call process.exit(0). There are no local loops or queries; startup and shutdown invoke imported operations. No unit test was supplied.\napp/public/app.js: Browser module boots immediately, stores a validated bearer token in localStorage, polls payments every 600ms only while queued/retrying items exist, and renders retry/details/record/login flows. POST /api/payments uses a per-form idempotency key rotated only after 200/201. No unit tests were supplied. Network calls are asynchronous; refresh performs one request plus DOM work per payment, with no queries inside loops.\napp/retry-policy.ts: Exports MAX_ATTEMPTS=3 plus pure synchronous O(1) helpers; no I/O or loops. backoffMs uses 1-based attempts, base×2^(attempt−1), capped at 60,000 ms. classifyStatus maps 2xx to approved, 402/other 4xx except 408/429 to declined, and all else to unavailable. decide succeeds on approved, abandons declines, retries other outcomes on attempts 1–2, and abandons from attempt 3 with timeout/unavailable reasons. Tests pin these main paths. Numeric inputs are not validated.\napp/seed.ts: seedDemo(db, now=Date.now()) returns false without writes when tenants exist; otherwise it inserts two demo tenants/users, one expired session for ana@acme.test, and seven payments in one transaction, then returns true. Payment timestamps decrease by one minute per row. Errors propagate. Work is bounded: two password hashes, one token hash, and fixed prepare/run calls; the tenant-count query occurs before the transaction. No unit test was found.\napp/trace.ts: app/trace.ts re-exports configureTrace, currentTrace, emit, and withCorrelation from ../harness/logger/index.ts; CORRELATION_HEADER and traced from ../harness/logger/http.ts; and traceDb plus type TracedDb from ../harness/logger/sqlite.ts. It contains no local control flow, null/empty handling, loops, queries, or blocking calls. The comment states an app/ to harness/logger dependency direction under ADR-002. No module-specific unit test was found.\napp/validation.ts: Exports customer/payment/login/retry parsers plus mixed-script detection and DTO/error types. Parsers reject non-objects and unknown keys. Payment accepts integer amounts 1–1,000,000 and EUR/USD. Customer is NFC-normalized/trimmed, limited to 80 code points. Login trims/lowercases email, preserves password, and currently accepts blank credentials. Retry note defaults to null and is limited to 200 UTF-16 units. Validation is synchronous and in-memory, with no I/O, blocking calls, or queries.",
+    "layer3": "- [correctness] CreatePaymentInput, PaymentView, AttemptView, Principal, and RetryInput match the shown SQLite columns and constraints. Server/payment retry results map to 202/409/404; creation maps to 201/200, matching the browser’s 200/201 handling. MAX_ATTEMPTS=3 matches max_attempts_per_job=3, and the partial unique jobs index enforces one open job. Runtime health is /healthz; worker/acquirer routes agree on POST /charges, with runtime retry base 40 ms, timeout 400 ms, and poll 20 ms.\n- [reversibility] openDb executes schema.sql on every open; no schema version or migration table is defined. jobs lacks owner/lease fields, and startWorker resets all running jobs to pending at startup. Payment creation returns 200/201; retry returns 202/409/404. Compose uses RETRY_BASE_MS=1000, while harness runtime uses 40. No previous schema, API shapes, or configuration defaults are supplied.",
+    "layer4": "- [correctness] Retry scenarios stayed within three attempts, with retry spans equal to attempts−1. Duplicate submit produced 202 then 409 and one enqueue for payment:8. SQL/incoming-request ratios were <5. Geometry reported zero overflow/clipping/overlap; CDP reported zero long tasks. Runtime: /healthz, POST /charges, 40 ms retry base, 400 ms timeout, 20 ms poll; Compose uses RETRY_BASE_MS=1000. Creation maps to 200/201 and retry to 202/409/404. Worker startup resets running jobs to pending; jobs lack owner/lease fields.\n- [security] Shown maxima: 61 request_in, 190 SQL spans, 2 retries, 3 job attempts; browser heap 6,976,948 B and zero long tasks. openDb executes schema.sql per open. Excerpts contain payment IDs but no credentials or body values. Payload sizes, server resource bounds, limiter outcomes, and log-governance facts are not supplied.\n- [history] INC-001 documents two 202 responses and duplicate acquirer charges after concurrent retries with late bodies. For payment:8 in misuse_double-submit_mxiyb7j9, the excerpt shows 202 then 409, one enqueue, one approved attempt, and one acquirer request; the retries are about 2 ms apart. No supplied excerpt recreates delayed request bodies or shows a duplicate charge. Layer 3 reports a partial unique index enforcing one open job, with no statement of the retry route’s read/body/write ordering.\n- [reversibility] Runtime traces exercise payment.retry with up to 3 attempts. The only shown retry configuration knob is RETRY_BASE_MS: Compose uses 1000 ms and the harness 40 ms; runtime timeout is 400 ms and poll interval 20 ms. No disable flag or off-mode execution is shown. openDb runs schema.sql on every open; startup resets running jobs to pending; jobs lack owner/lease fields."
+  },
+  "high_confidence": [
+    {
+      "at": "?:1",
+      "lenses": [
+        "security",
+        "reversibility"
+      ]
+    }
+  ],
+  "llm_calls": [
+    {
+      "cell": "L2/history",
+      "leaf": "app/auth.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 14828,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-history-app_auth.ts.md"
+    },
+    {
+      "cell": "L2/reversibility",
+      "leaf": "app/auth.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 18613,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-reversibility-app_auth.ts.md"
+    },
+    {
+      "cell": "L2/history",
+      "leaf": "app/payments.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 15048,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-history-app_payments.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/payments.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 35267,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_payments.ts.md"
+    },
+    {
+      "cell": "L2/reversibility",
+      "leaf": "app/payments.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 20572,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-reversibility-app_payments.ts.md"
+    },
+    {
+      "cell": "L2/history",
+      "leaf": "app/server.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 6358,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-history-app_server.ts.md"
+    },
+    {
+      "cell": "L2/reversibility",
+      "leaf": "app/server.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 10649,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-reversibility-app_server.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/auth.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 76996,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_auth.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/server.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 57414,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_server.ts.md"
+    },
+    {
+      "cell": "L2/history",
+      "leaf": "app/worker.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 7826,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-history-app_worker.ts.md"
+    },
+    {
+      "cell": "L2/reversibility",
+      "leaf": "app/worker.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 24773,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-reversibility-app_worker.ts.md"
+    },
+    {
+      "cell": "L2/security",
+      "leaf": "app/auth.ts",
+      "model": "minimax/minimax-m4",
+      "ms": 120007,
+      "ok": false,
+      "error": "The operation was aborted due to timeout",
+      "prompt": ".logs/review/prompts/L2-security-app_auth.ts.md"
+    },
+    {
+      "cell": "L2/security",
+      "leaf": "app/payments.ts",
+      "model": "minimax/minimax-m4",
+      "ms": 120010,
+      "ok": false,
+      "error": "The operation was aborted due to timeout",
+      "prompt": ".logs/review/prompts/L2-security-app_payments.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/db.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 11705,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_db.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/acquirer.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 27149,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_acquirer.ts.md"
+    },
+    {
+      "cell": "L2/security",
+      "leaf": "app/server.ts",
+      "model": "minimax/minimax-m4",
+      "ms": 120001,
+      "ok": false,
+      "error": "The operation was aborted due to timeout",
+      "prompt": ".logs/review/prompts/L2-security-app_server.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/worker.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 99668,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_worker.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/public/app.js",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 6808,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_public_app.js.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/cli.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 44939,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_cli.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/main.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 35378,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_main.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/http.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 53621,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_http.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/trace.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 20428,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_trace.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/seed.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 23885,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_seed.ts.md"
+    },
+    {
+      "cell": "L2/security",
+      "leaf": "app/worker.ts",
+      "model": "minimax/minimax-m4",
+      "ms": 120002,
+      "ok": false,
+      "error": "The operation was aborted due to timeout",
+      "prompt": ".logs/review/prompts/L2-security-app_worker.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/retry-policy.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 52637,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_retry-policy.ts.md"
+    },
+    {
+      "cell": "L2/correctness",
+      "leaf": "app/validation.ts",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 108073,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L2-correctness-app_validation.ts.md"
+    },
+    {
+      "cell": "L3/history",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 36493,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L3-history.md"
+    },
+    {
+      "cell": "L3/reversibility",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 48011,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L3-reversibility.md"
+    },
+    {
+      "cell": "L3/correctness",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 50008,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L3-correctness.md"
+    },
+    {
+      "cell": "L3/security",
+      "model": "minimax/minimax-m4",
+      "ms": 120003,
+      "ok": false,
+      "error": "The operation was aborted due to timeout",
+      "prompt": ".logs/review/prompts/L3-security.md"
+    },
+    {
+      "cell": "L4/reversibility",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 11552,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L4-reversibility.md"
+    },
+    {
+      "cell": "L4/history",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 30339,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L4-history.md"
+    },
+    {
+      "cell": "L4/correctness",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 39838,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L4-correctness.md"
+    },
+    {
+      "cell": "L4/security",
+      "model": "minimax/minimax-m4",
+      "ms": 91631,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L4-security.md"
+    },
+    {
+      "cell": "L5/reversibility",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 8800,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L5-reversibility.md"
+    },
+    {
+      "cell": "L5/history",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 20008,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L5-history.md"
+    },
+    {
+      "cell": "L5/correctness",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 30278,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L5-correctness.md"
+    },
+    {
+      "cell": "L5/security",
+      "model": "minimax/minimax-m4",
+      "ms": 120001,
+      "ok": false,
+      "error": "The operation was aborted due to timeout",
+      "prompt": ".logs/review/prompts/L5-security.md"
+    },
+    {
+      "cell": "L0/correctness",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 55773,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L0-correctness.md"
+    },
+    {
+      "cell": "L0/history",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "ms": 62660,
+      "ok": true,
+      "error": null,
+      "prompt": ".logs/review/prompts/L0-history.md"
+    }
+  ],
+  "prompts": [
+    ".logs/review/prompts/L0-correctness.md",
+    ".logs/review/prompts/L0-history.md",
+    ".logs/review/prompts/L2-correctness-app_acquirer.ts.md",
+    ".logs/review/prompts/L2-correctness-app_auth.ts.md",
+    ".logs/review/prompts/L2-correctness-app_cli.ts.md",
+    ".logs/review/prompts/L2-correctness-app_db.ts.md",
+    ".logs/review/prompts/L2-correctness-app_http.ts.md",
+    ".logs/review/prompts/L2-correctness-app_main.ts.md",
+    ".logs/review/prompts/L2-correctness-app_payments.ts.md",
+    ".logs/review/prompts/L2-correctness-app_public_app.js.md",
+    ".logs/review/prompts/L2-correctness-app_retry-policy.ts.md",
+    ".logs/review/prompts/L2-correctness-app_seed.ts.md",
+    ".logs/review/prompts/L2-correctness-app_server.ts.md",
+    ".logs/review/prompts/L2-correctness-app_trace.ts.md",
+    ".logs/review/prompts/L2-correctness-app_validation.ts.md",
+    ".logs/review/prompts/L2-correctness-app_worker.ts.md",
+    ".logs/review/prompts/L2-history-app_auth.ts.md",
+    ".logs/review/prompts/L2-history-app_payments.ts.md",
+    ".logs/review/prompts/L2-history-app_server.ts.md",
+    ".logs/review/prompts/L2-history-app_worker.ts.md",
+    ".logs/review/prompts/L2-reversibility-app_auth.ts.md",
+    ".logs/review/prompts/L2-reversibility-app_payments.ts.md",
+    ".logs/review/prompts/L2-reversibility-app_server.ts.md",
+    ".logs/review/prompts/L2-reversibility-app_worker.ts.md",
+    ".logs/review/prompts/L2-security-app_auth.ts.md",
+    ".logs/review/prompts/L2-security-app_payments.ts.md",
+    ".logs/review/prompts/L2-security-app_server.ts.md",
+    ".logs/review/prompts/L2-security-app_worker.ts.md",
+    ".logs/review/prompts/L3-correctness.md",
+    ".logs/review/prompts/L3-history.md",
+    ".logs/review/prompts/L3-reversibility.md",
+    ".logs/review/prompts/L3-security.md",
+    ".logs/review/prompts/L4-correctness.md",
+    ".logs/review/prompts/L4-history.md",
+    ".logs/review/prompts/L4-reversibility.md",
+    ".logs/review/prompts/L4-security.md",
+    ".logs/review/prompts/L5-correctness.md",
+    ".logs/review/prompts/L5-history.md",
+    ".logs/review/prompts/L5-reversibility.md",
+    ".logs/review/prompts/L5-security.md"
+  ]
+}

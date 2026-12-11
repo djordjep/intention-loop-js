@@ -13,6 +13,7 @@ export interface Routing {
   defaultModel: string | null;
   securityModel: string | null;
   timeoutMs: number;
+  reasoningEffort: string | null;
 }
 
 export interface Finding {
@@ -38,7 +39,9 @@ export function routing(env: NodeJS.ProcessEnv = process.env): Routing {
     generator: env.GENERATOR_MODEL?.trim() || null,
     defaultModel: env.REVIEW_MODEL?.trim() || null,
     securityModel: env.REVIEW_SECURITY_MODEL?.trim() || null,
-    timeoutMs: Number(env.REVIEW_TIMEOUT_MS ?? 120_000),
+    // Reasoning models spend 90-270 s on security slices; 120 s timed most of them out.
+    timeoutMs: Number(env.REVIEW_TIMEOUT_MS || 240_000),
+    reasoningEffort: env.REVIEW_REASONING_EFFORT?.trim() || null,
   };
   if (!r.baseUrl || !r.apiKey) r.reason = 'REVIEW_BASE_URL / REVIEW_API_KEY not set — LLM cells not executed';
   else if (!r.defaultModel) r.reason = 'REVIEW_MODEL not set — no independent reviewer model to route to';
@@ -95,11 +98,21 @@ export function parseAnswer(raw: string): { answer: CellAnswer | null; errors: s
   return { answer: { status: d.status as CellAnswer['status'], findings, contract: typeof d.contract === 'string' ? d.contract.slice(0, 800) : '' }, errors: [] };
 }
 
-async function chat(r: Routing, model: string, messages: Array<{ role: string; content: string }>, jsonMode: boolean): Promise<string> {
+type Message = { role: string; content: string };
+
+export function chatBody(r: Routing, model: string, messages: Message[], jsonMode: boolean): Record<string, unknown> {
+  return {
+    model, temperature: 0, messages,
+    ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+    ...(r.reasoningEffort ? { reasoning: { effort: r.reasoningEffort } } : {}),
+  };
+}
+
+async function chat(r: Routing, model: string, messages: Message[], jsonMode: boolean): Promise<string> {
   const res = await fetch(`${r.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${r.apiKey}` },
-    body: JSON.stringify({ model, temperature: 0, messages, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
+    body: JSON.stringify(chatBody(r, model, messages, jsonMode)),
     signal: AbortSignal.timeout(r.timeoutMs),
   });
   const body = await res.text();

@@ -102,6 +102,22 @@ test('runLayer1 on a fixture repo: boundary + eval + secret fail; legacy CSS qua
   assert.equal(r.checks.find((c) => c.id === 'typecheck')?.status, 'SKIPPED');
 });
 
+test('secret scan skips a gitignored local .env but still fails a force-added tracked secret', async (t) => {
+  if (spawnSync('git', ['--version']).status !== 0) { t.skip('git not installed'); return; }
+  const key = `sk-or-v1-${'c'.repeat(40)}`;
+  const cfg = fixtureRepo({ '.gitignore': '.env*\n!.env.example\n', '.env': `REVIEW_API_KEY=${key}\n`, 'src/ok.ts': 'export const ok = 1;\n' });
+  const g = (...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: cfg.root, encoding: 'utf8' });
+  g('init', '-q', '-b', 'main');
+  g('add', '-A');
+  g('commit', '-q', '-m', 'init');
+  const secretIds = async () => (await runLayer1(cfg)).failures.filter((f) => f.rule === 'secret').map((f) => f.file);
+  assert.deepEqual(await secretIds(), [], 'the developer\'s own gitignored .env is not a leak');
+
+  writeFileSync(join(cfg.root, '.env.local'), `REVIEW_API_KEY=${key}\n`);
+  assert.equal(g('add', '-f', '.env.local').status, 0);
+  assert.deepEqual(await secretIds(), ['.env.local'], 'force-added files are tracked, so ignore rules no longer apply');
+});
+
 test('freeze on merge: pages already on main are immutable, pages new on the branch stay editable', (t) => {
   const cfg = fixtureRepo({ 'intention/001-pay.html': INTENTION_HTML, 'intention/index.html': '<ul></ul>' });
   const g = (...args: string[]): void => {

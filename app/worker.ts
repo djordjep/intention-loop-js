@@ -96,6 +96,7 @@ export function startWorker(opts: WorkerOptions): { stop: () => Promise<void>; t
   const inflight = new Set<Promise<void>>();
   let timer: NodeJS.Timeout | undefined;
   let stopped = false;
+  let lastPollError: string | undefined;
 
   const tick = async (): Promise<number> => {
     const free = (opts.concurrency ?? 4) - inflight.size;
@@ -104,9 +105,14 @@ export function startWorker(opts: WorkerOptions): { stop: () => Promise<void>; t
     for (const job of jobs) {
       const p = withCorrelation({ correlationId: job.correlation_id, source: 'worker' }, () => processJob(opts, job))
         .catch((err: unknown) => {
-          withCorrelation({ correlationId: job.correlation_id, source: 'worker' }, () =>
-            emit({ kind: 'error', name: 'payment.retry', meta: { job_id: job.id, message: (err as Error).message } }));
-          opts.db.prepare("UPDATE jobs SET state = 'pending', run_at = ? WHERE id = ?").run(now() + opts.retryBaseMs, job.id);
+          try {
+            withCorrelation({ correlationId: job.correlation_id, source: 'worker' }, () =>
+              emit({ kind: 'error', name: 'payment.retry', meta: { job_id: job.id, message: (err as Error).message } }));
+            opts.db.prepare("UPDATE jobs SET state = 'pending', run_at = ? WHERE id = ?").run(now() + opts.retryBaseMs, job.id);
+          } catch (requeueErr) {
+            // The job stays 'running'; boot recovery requeues it on the next start.
+            console.error(`worker: job ${job.id} failed and could not be requeued: ${(requeueErr as Error).message}`);
+          }
         })
         .finally(() => inflight.delete(p));
       inflight.add(p);
@@ -116,7 +122,13 @@ export function startWorker(opts: WorkerOptions): { stop: () => Promise<void>; t
 
   const loop = (): void => {
     if (stopped) return;
-    tick().finally(() => { if (!stopped) timer = setTimeout(loop, opts.pollMs); });
+    tick()
+      .catch((err: unknown) => {
+        const message = (err as Error).message;
+        if (message !== lastPollError) console.error(`worker: poll failed: ${message}`);
+        lastPollError = message;
+      })
+      .finally(() => { if (!stopped) timer = setTimeout(loop, opts.pollMs); });
   };
   // Jobs left 'running' by a crashed process become due again on boot.
   opts.db.prepare("UPDATE jobs SET state = 'pending' WHERE state = 'running'").run();
