@@ -1,0 +1,130 @@
+// Intention: adr/ADR-002-harness-decoupled-from-app.md | ADR-002 | Bug: INC-001 (open-jobs-per-entity budget)
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { walk, readText } from '../lib/files.ts';
+import { fixtureRepo, INTENTION_HTML } from '../lib/fixture.ts';
+import { parseIntention } from '../lib/intention.ts';
+import type { Span } from '../logger/index.ts';
+import { applyBaseline, runLayer1 } from './layer1.ts';
+import { checkBoundaries, checkCss, checkProvenance, checkSecrets, importSpecifiers } from './layer1-rules.ts';
+import { checkBudgets } from './trace-budget.ts';
+import { BASE_CONFIG } from '../lib/fixture.ts';
+
+const HARNESS_ROOT = join(import.meta.dirname, '..');
+
+test('this harness/ has zero imports outside itself (copy-portable, ADR-002)', () => {
+  const offenders: string[] = [];
+  for (const f of walk(HARNESS_ROOT).filter((x) => /\.(ts|js)$/.test(x))) {
+    for (const { spec } of importSpecifiers(readText(HARNESS_ROOT, f))) {
+      if (!spec.startsWith('.')) continue;
+      const depth = f.split('/').length - 1;
+      const ups = spec.split('/').filter((p) => p === '..').length;
+      if (ups > depth) offenders.push(`harness/${f} -> ${spec}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test('vendored schemas are byte-identical to intention-loop/porting (when the spec repo is checked out beside this one)', (t) => {
+  const upstream = join(HARNESS_ROOT, '..', '..', 'intention-loop', 'porting');
+  if (!existsSync(upstream)) { t.skip('intention-loop spec repo not present'); return; }
+  for (const f of ['trace-span.schema.json', 'review-verdict.schema.json']) {
+    assert.equal(readFileSync(join(HARNESS_ROOT, 'schemas', f), 'utf8'), readFileSync(join(upstream, f), 'utf8'), f);
+  }
+});
+
+test('boundary rule catches static, dynamic, re-export and require imports across the line', () => {
+  const rules = [{ from: 'harness/**', disallow: ['app/**'], reason: 'portable' }];
+  const src = [
+    "import { a } from '../app/a.ts';",
+    "export { b } from '../../app/b.ts';",
+    "const c = await import('../app/c.ts');",
+    "const d = require('../app/d.js');",
+    "import '../app/side-effect.ts';",
+    "import { ok } from './lib/ok.ts';",
+    "import { app } from '../harness-app/x.ts';",
+  ].join('\n');
+  const v = checkBoundaries('harness/x.ts', src, rules);
+  assert.deepEqual(v.map((x) => x.line), [1, 3, 4, 5]);
+  assert.equal(checkBoundaries('harness/deep/y.ts', "export { b } from '../../app/b.ts';", rules).length, 1);
+  assert.equal(checkBoundaries('app/x.ts', "import '../harness/logger/index.ts';", rules).length, 0, 'app -> harness protocol is allowed');
+});
+
+test('adaptive CSS rule: raw colors only inside tokens, no magic viewport offsets, logical properties', () => {
+  const css = [
+    ':root { --brand: #0a5; }',
+    '  --ink: rgb(0 0 0);',
+    '.a { color: #fff; }',
+    '.b { block-size: calc(100vh - 73px); }',
+    '.c { margin-left: 4px; }',
+    '.d { color: var(--brand); block-size: 100dvh; margin-inline-start: 4px; }',
+    '/* .e { color: #000 } */',
+  ].join('\n');
+  assert.deepEqual(checkCss('x.css', css).map((v) => `${v.line}:${v.rule}`), ['1:css-raw-color', '3:css-raw-color', '4:css-magic-viewport-offset', '4:css-legacy-vh', '5:css-physical-property']);
+  const html = '<p>x</p>\n<style>\n.a { color: #123456; }\n</style>\n<p style="color:red">inline ok</p>';
+  assert.deepEqual(checkCss('x.html', html).map((v) => v.line), [3]);
+});
+
+test('secret scan and provenance header rules', () => {
+  assert.equal(checkSecrets('x.ts', `const k = "sk-proj-${'a'.repeat(30)}";`).length, 1);
+  assert.equal(checkSecrets('x.ts', 'const password = process.env.PASSWORD;').length, 0);
+  assert.equal(checkProvenance('t.ts', '// Intention: intention/001-x.html#J1 | BDR-001\nimport x').length, 0);
+  assert.equal(checkProvenance('t.ts', 'import x').length, 1);
+});
+
+test('brownfield baseline: quarantined debt holds, grows -> fail, touched file -> quarantine lifted, shrink -> ratchet', () => {
+  const v = (file: string, n: number) => Array.from({ length: n }, (_, i) => ({ rule: 'css-raw-color', file, line: i + 1, message: 'raw' }));
+  const baseline = { quarantine: [{ file: 'legacy.css', rule: 'css-raw-color', count: 3, reason: 'legacy print sheet' }] };
+  assert.equal(applyBaseline(v('legacy.css', 3), baseline, new Set()).failures.length, 0);
+  assert.equal(applyBaseline(v('legacy.css', 4), baseline, new Set()).failures.length, 4);
+  assert.match(applyBaseline(v('legacy.css', 2), baseline, new Set(['legacy.css'])).failures[0]?.message ?? '', /quarantine lifted/);
+  const r = applyBaseline(v('legacy.css', 1), baseline, null);
+  assert.deepEqual(r.stale.map((s) => [s.count, s.current]), [[3, 1]]);
+  assert.equal(applyBaseline(v('new.css', 1), baseline, null).failures.length, 1, 'new files are never covered by the baseline');
+});
+
+test('runLayer1 on a fixture repo: boundary + eval + secret fail; legacy CSS quarantined', async () => {
+  const cfg = fixtureRepo({
+    // Assembled at runtime so this repo's own no-eval gate does not flag the fixture text.
+    'src/a.ts': `export const a = ${'ev'}${'al'}("1");\n`,
+    'src/legacy.css': '.x { color: #fff; }\n',
+    'harness/h.ts': "import { a } from '../src/a.ts';\nexport const h = a;\n",
+    'harness/k.ts': `export const key = "sk-${'b'.repeat(30)}";\n`,
+    'layer1-baseline.json': JSON.stringify({ quarantine: [{ file: 'src/legacy.css', rule: 'css-raw-color', count: 1, reason: 'legacy' }] }),
+  });
+  const r = await runLayer1(cfg);
+  assert.equal(r.status, 'FAIL');
+  assert.deepEqual(r.failures.map((f) => f.rule).sort(), ['import-boundary', 'no-eval', 'secret']);
+  assert.equal(r.quarantined.length, 1);
+  assert.equal(r.checks.find((c) => c.id === 'typecheck')?.status, 'SKIPPED');
+});
+
+const span = (kind: Span['kind'], meta: Record<string, unknown> = {}, extra: Partial<Span> = {}, ts = 0): Span =>
+  ({ correlation_id: 'c1', ts: new Date(1_700_000_000_000 + ts).toISOString(), source: 'http', kind, name: kind, meta, ...extra });
+
+test('trace budgets: N+1 burst, concurrent jobs per entity (INC-001), retry bound, 5xx and geometry', () => {
+  const b = BASE_CONFIG.runtime.budgets;
+  const nPlusOne = [span('request_in', { request_id: 'r1' }, { name: 'GET /api/payments' }), ...Array.from({ length: 9 }, (_, i) => span('sql_query', { request_id: 'r1' }, {}, i))];
+  assert.deepEqual(checkBudgets(nPlusOne, b).map((v) => v.rule), ['sql-per-request']);
+
+  const doubleEnqueue = [span('job_enqueue', { entity: 'payment:1' }, {}, 1), span('job_enqueue', { entity: 'payment:1' }, {}, 2)];
+  assert.deepEqual(checkBudgets(doubleEnqueue, b).map((v) => v.rule), ['open-jobs-per-entity']);
+  const sequential = [span('job_enqueue', { entity: 'payment:1' }, {}, 1), span('job_attempt', { entity: 'payment:1', final: true, attempt: 1 }, {}, 2), span('job_enqueue', { entity: 'payment:1' }, {}, 3)];
+  assert.deepEqual(checkBudgets(sequential, b), [], 'a retry after the previous job finished is fine');
+
+  const runaway = [span('job_attempt', { entity: 'payment:2', attempt: 4 })];
+  assert.deepEqual(checkBudgets(runaway, b).map((v) => v.rule), ['attempts-per-job']);
+  const errors = [span('request_out', {}, { status: 500, name: 'POST /x', duration_ms: 3 }), span('dom_geometry', { overflow_nodes: 2, clipped_nodes: 1, overlapping_targets: 0 }, { source: 'browser' })];
+  assert.deepEqual(checkBudgets(errors, b).map((v) => v.rule), ['http-5xx', 'dom-overflow', 'dom-clipped']);
+});
+
+test('intention parser reads both formats and reports missing hooks', () => {
+  const html = parseIntention('intention/001-pay.html', INTENTION_HTML);
+  assert.deepEqual([html.format, html.status, html.journeys.map((j) => j.ref), html.bdr, html.missingHooks], ['html', 'merged', ['intention/001-pay.html#J1'], ['BDR-001'], []]);
+  const md = parseIntention('intention/002-w.md', '# 002 Worker\n\n**Status:** draft\n\n## Goals\n\nBounded.\n\n## Non-Goals\n\nx\n\n## Constraints\n\nBDR-002\n\n## Journeys\n\n### J1: Transient outage\n\nRetry then succeed.\n\n### J2: Permanent\n\nGive up.\n');
+  assert.deepEqual([md.format, md.status, md.title, md.journeys.map((j) => j.id), md.bdr, md.missingHooks], ['md', 'draft', '002 Worker', ['J1', 'J2'], ['BDR-002'], []]);
+  assert.deepEqual(parseIntention('intention/003-x.html', '<section id="goals"></section>').missingHooks, ['#non-goals', '#constraints', '#journeys']);
+  assert.deepEqual(parseIntention('intention/004-x.md', '## Goals\n\n## Journeys\n\nnone').missingHooks, ['## Non-Goals', '## Constraints', '### J1: ...']);
+});

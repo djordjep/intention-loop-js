@@ -1,0 +1,77 @@
+diff --git a/app/payments.ts b/app/payments.ts
+index 0cf4331..c50daca 100644
+--- a/app/payments.ts
++++ b/app/payments.ts
+@@ -66,22 +66,19 @@ export type RetryResult =
+   | { kind: 'conflict'; payment: PaymentView }
+   | { kind: 'not_found' };
+ 
+-/**
+- * Atomic state transition: only the request that flips failed|abandoned -> queued
+- * enqueues a job, so concurrent clicks, tabs, or API bursts charge once (BDR-008).
+- */
++export function isRetryable(status: PaymentStatus): boolean {
++  return status === 'failed' || status === 'abandoned';
++}
++
++/** Callers check isRetryable first; the UI disables the button while a retry is in flight (BDR-003). */
+ export function requestRetry(
+   db: Db, tenantId: string, id: number, correlationId: string, note: string | null, now: number,
+ ): RetryResult {
+   return db.transaction((): RetryResult => {
+-    const flipped = db.prepare(
++    db.prepare(
+       `UPDATE payments SET status = 'queued', last_error = NULL, updated_at = ?
+-        WHERE id = ? AND tenant_id = ? AND status IN ('failed', 'abandoned')`,
++        WHERE id = ? AND tenant_id = ?`,
+     ).run(now, id, tenantId);
+-    if (Number(flipped.changes) === 0) {
+-      const current = getPayment(db, tenantId, id);
+-      return current ? { kind: 'conflict', payment: current } : { kind: 'not_found' };
+-    }
+     const { lastInsertRowid } = db.prepare(
+       `INSERT INTO jobs (payment_id, state, attempts, run_at, correlation_id, note, created_at)
+        VALUES (?, 'pending', 0, ?, ?, ?, ?)`,
+diff --git a/app/schema.sql b/app/schema.sql
+index 2ded13b..2668381 100644
+--- a/app/schema.sql
++++ b/app/schema.sql
+@@ -44,8 +44,6 @@ CREATE TABLE IF NOT EXISTS jobs (
+   created_at INTEGER NOT NULL
+ );
+ CREATE INDEX IF NOT EXISTS jobs_due ON jobs(state, run_at);
+--- ADR-003 / BDR-008: at most one open retry job per payment, whatever the client does.
+-CREATE UNIQUE INDEX IF NOT EXISTS jobs_one_open_per_payment ON jobs(payment_id) WHERE state <> 'done';
+ 
+ CREATE TABLE IF NOT EXISTS attempts (
+   id INTEGER PRIMARY KEY,
+diff --git a/app/server.ts b/app/server.ts
+index 4cc1bdb..cda5a18 100644
+--- a/app/server.ts
++++ b/app/server.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { authenticate, bearerToken, createLoginLimiter, login, logout, type Principal } from './auth.ts';
+ import type { Db } from './db.ts';
+ import { HttpError, readJson, sendJson, serveStatic } from './http.ts';
+-import { createPayment, getPayment, listPayments, requestRetry } from './payments.ts';
++import { createPayment, getPayment, isRetryable, listPayments, requestRetry } from './payments.ts';
+ import { currentTrace, emit, traced } from './trace.ts';
+ import { parseCreatePayment, parseLogin, parseRetry } from './validation.ts';
+ 
+@@ -66,12 +66,14 @@ export function createApp({ db, now = Date.now, publicDir = join(import.meta.dir
+ 
+     { method: 'POST', pattern: /^\/api\/payments\/(\d{1,12})\/retry$/, name: 'POST /api/payments/:id/retry', auth: true,
+       handle: async (ctx) => {
++        const current = getPayment(db, principalOf(ctx).tenantId, idOf(ctx));
++        if (!current) throw new HttpError(404, 'not_found');
++        if (!isRetryable(current.status)) return sendJson(ctx.res, 409, { error: 'not_retryable', payment: current });
+         const parsed = parseRetry(await readJson(ctx.req));
+         if (!parsed.ok) throw new HttpError(422, 'validation_failed', parsed.errors);
+         const correlationId = currentTrace()?.correlationId ?? 'untraced';
+         const result = requestRetry(db, principalOf(ctx).tenantId, idOf(ctx), correlationId, parsed.value.note, ctx.now);
+-        if (result.kind === 'not_found') throw new HttpError(404, 'not_found');
+-        if (result.kind === 'conflict') return sendJson(ctx.res, 409, { error: 'not_retryable', payment: result.payment });
++        if (result.kind !== 'queued') throw new HttpError(404, 'not_found');
+         sendJson(ctx.res, 202, { payment: result.payment });
+       } },
+   ];

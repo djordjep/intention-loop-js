@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Intention NNN — [Short Proposal Title]</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; line-height: 1.55; }
+    body { max-width: 54rem; margin: 0 auto; padding: clamp(1rem, 3vw, 2.5rem); }
+    header { border-bottom: 1px solid currentColor; padding-bottom: 1rem; margin-bottom: 1.5rem; }
+    .meta { font-size: 0.9rem; opacity: 0.8; display: flex; flex-wrap: wrap; gap: 1rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.25rem; }
+    section { margin-block: 1.5rem; }
+    figure { margin: 1.5rem 0; padding: 1rem; border: 1px solid rgba(127,127,127,0.35); border-radius: 0.5rem; }
+    article[data-journey] { padding: 0.85rem 1rem; border-inline-start: 3px solid currentColor; margin-block: 0.75rem; background: rgba(127,127,127,0.08); }
+    code { font-family: ui-monospace, monospace; font-size: 0.9em; }
+  </style>
+</head>
+<body>
+  <header>
+    <p><a href="index.html">← Intention Catalog</a></p>
+    <h1>Intention NNN — [Short Proposal Title]</h1>
+    <div class="meta">
+      <span><strong>Status:</strong> Draft on PR (freezes on merge)</span>
+      <span><strong>Date:</strong> YYYY-MM-DD</span>
+      <span><strong>Decisions:</strong> <code>BDR-001</code>, <code>ADR-001</code></span>
+    </div>
+  </header>
+
+  <section id="problem">
+    <h2>Problem &amp; Visual Model</h2>
+    <p>One-paragraph summary of what changes and why now.</p>
+    <figure>
+      <svg viewBox="0 0 600 120" width="100%" role="img" aria-label="Boundary diagram">
+        <rect x="10" y="25" width="160" height="70" rx="8" fill="none" stroke="currentColor" />
+        <text x="90" y="65" text-anchor="middle" fill="currentColor" font-size="14">Caller / UI</text>
+        <line x1="170" y1="60" x2="230" y2="60" stroke="currentColor" />
+        <rect x="230" y="25" width="160" height="70" rx="8" fill="none" stroke="currentColor" />
+        <text x="310" y="65" text-anchor="middle" fill="currentColor" font-size="14">Changed Module</text>
+        <line x1="390" y1="60" x2="450" y2="60" stroke="currentColor" />
+        <rect x="450" y="25" width="140" height="70" rx="8" fill="none" stroke="currentColor" />
+        <text x="520" y="65" text-anchor="middle" fill="currentColor" font-size="14">Store / Queue</text>
+      </svg>
+      <figcaption>Replace with the spatial wireframe, state machine, or boundary diagram for this proposal.</figcaption>
+    </figure>
+  </section>
+
+  <div class="grid">
+    <section id="goals">
+      <h2>Goals</h2>
+      <ul>
+        <li>Explicit positive outcome 1.</li>
+      </ul>
+    </section>
+
+    <section id="non-goals">
+      <h2>Non-Goals</h2>
+      <ul>
+        <li>Explicit boundary that must NOT move in this PR.</li>
+      </ul>
+    </section>
+  </div>
+
+  <section id="constraints">
+    <h2>Constraints &amp; Cited Decisions</h2>
+    <ul>
+      <li data-bdr="BDR-001"><code>BDR-001</code> — Business or product invariant.</li>
+      <li data-adr="ADR-001"><code>ADR-001</code> — Technical, schema, or latency invariant.</li>
+    </ul>
+  </section>
+
+  <section id="journeys">
+    <h2>User Journeys (Layer-5 Verification Targets)</h2>
+    <article data-journey="J1">
+      <h3>J1 — Primary happy path</h3>
+      <p><strong>Given</strong> ... <strong>When</strong> ... <strong>Then</strong> ... (verified in runtime trace).</p>
+    </article>
+  </section>
+</body>
+</html>

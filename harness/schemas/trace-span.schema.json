@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/djordjep/intention-loop/porting/trace-span.schema.json",
+  "title": "Intention Loop Correlation Trace Span",
+  "description": "One line in .logs/runs/<correlation_id>.jsonl capturing causal runtime behavior across browser, HTTP, worker, and database boundaries.",
+  "type": "object",
+  "required": ["correlation_id", "ts", "source", "kind", "name"],
+  "properties": {
+    "correlation_id": {
+      "type": "string",
+      "description": "Scenario-scoped ID propagated from browser/runner through HTTP, jobs, and SQL (e.g. j1_checkout_happy_01)."
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "type": "string",
+      "enum": ["browser", "http", "worker", "db", "external"]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "request_in",
+        "request_out",
+        "sql_query",
+        "job_enqueue",
+        "job_attempt",
+        "retry",
+        "dom_geometry",
+        "js_profile",
+        "console_error",
+        "warning",
+        "error"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "description": "Route, SQL statement fingerprint, job name, or browser metric identifier."
+    },
+    "duration_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "status": {
+      "type": ["integer", "string"]
+    },
+    "intention_ref": {
+      "type": "string",
+      "description": "Optional pointer such as intention/014-checkout-retry.html#J1 or misuse/double-submit."
+    },
+    "meta": {
+      "type": "object",
+      "description": "Redacted structured attributes (row_count, retry_count, long_tasks_ms, overflow_nodes, etc.). Must never contain raw secrets."
+    }
+  },
+  "additionalProperties": false
+}

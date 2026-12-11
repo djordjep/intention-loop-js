@@ -1,0 +1,25 @@
+services:
+  app:
+    build: { context: ., target: app }
+    ports: ["4000:4000"]
+    environment:
+      RETRY_BASE_MS: "1000"
+      SEED: "1"
+    volumes:
+      - app-data:/data
+
+  # Full gate run in a clean container: docker compose --profile verify run --rm verify
+  verify:
+    build: { context: ., target: verify }
+    profiles: [verify]
+    environment:
+      GENERATOR_MODEL: ${GENERATOR_MODEL:-}
+      REVIEW_BASE_URL: ${REVIEW_BASE_URL:-}
+      REVIEW_API_KEY: ${REVIEW_API_KEY:-}
+      REVIEW_MODEL: ${REVIEW_MODEL:-}
+      REVIEW_SECURITY_MODEL: ${REVIEW_SECURITY_MODEL:-}
+    volumes:
+      - ./.logs:/repo/.logs
+
+volumes:
+  app-data:

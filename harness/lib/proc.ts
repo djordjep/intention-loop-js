@@ -1,0 +1,25 @@
+import { spawn, spawnSync } from 'node:child_process';
+
+export interface RunResult { code: number; stdout: string; stderr: string; ms: number }
+
+export function run(cmd: string[], opts: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<RunResult> {
+  const started = Date.now();
+  return new Promise((resolve) => {
+    const child = spawn(cmd[0] as string, cmd.slice(1), { cwd: opts.cwd, env: opts.env ?? process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d: Buffer) => { stdout += d; });
+    child.stderr.on('data', (d: Buffer) => { stderr += d; });
+    const timer = opts.timeoutMs ? setTimeout(() => child.kill('SIGKILL'), opts.timeoutMs) : undefined;
+    child.on('close', (code) => {
+      if (timer) clearTimeout(timer);
+      resolve({ code: code ?? 1, stdout, stderr, ms: Date.now() - started });
+    });
+    child.on('error', (err) => resolve({ code: 127, stdout, stderr: String(err), ms: Date.now() - started }));
+  });
+}
+
+export function git(root: string, args: string[]): string | null {
+  const res = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  return res.status === 0 ? res.stdout : null;
+}

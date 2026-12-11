@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/djordjep/intention-loop/porting/review-verdict.schema.json",
+  "title": "Intention Loop Layered Review Verdict",
+  "description": "Structured output of a capability-gated layered review run supporting specialized per-cell model routing.",
+  "type": "object",
+  "required": ["commit_sha", "default_reviewer_model", "preflight", "cells", "summary_status"],
+  "properties": {
+    "commit_sha": { "type": "string" },
+    "intention_page": {
+      "type": ["string", "null"],
+      "description": "Path to PR-frozen intention page (HTML or Markdown, e.g. intention/014-checkout.html or .md; null for routine ticket/defect)."
+    },
+    "generator_model": {
+      "type": ["string", "null"],
+      "description": "Optional identifier of the model that authored the diff, used to enforce generator != reviewer separation."
+    },
+    "default_reviewer_model": {
+      "type": "string",
+      "description": "Default independent model identifier used when a cell does not specify a specialized model."
+    },
+    "preflight": {
+      "type": "object",
+      "required": ["has_intention", "has_bdr", "has_adr", "has_layer1", "has_runtime", "active_catalogs"],
+      "properties": {
+        "has_intention": { "type": "boolean" },
+        "has_bdr": { "type": "boolean" },
+        "has_adr": { "type": "boolean" },
+        "has_layer1": { "type": "boolean" },
+        "has_runtime": { "type": "boolean" },
+        "has_browser_ui": { "type": "boolean" },
+        "active_catalogs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Purpose-scoped Layer-5 catalogs enabled for this repo (e.g. ['owasp', 'ops-and-docs'] for API-only, plus 'misuse' for web UI)."
+        }
+      }
+    },
+    "cells": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["layer", "lens", "status", "findings"],
+        "properties": {
+          "layer": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "lens": {
+            "type": "string",
+            "enum": ["correctness", "security", "history", "reversibility"]
+          },
+          "model": {
+            "type": "string",
+            "description": "Specific model or deterministic tool used for this cell (e.g. 'deterministic-linter', specialized security model, or open-weight reviewer)."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["PASS", "FAIL", "ESCALATE", "UNVERIFIED"]
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["severity", "action", "message"],
+              "properties": {
+                "severity": { "type": "string", "enum": ["blocker", "warning", "note"] },
+                "action": {
+                  "type": "string",
+                  "enum": ["CONFORM_LOCALLY", "ESCALATE_LAYER_0"]
+                },
+                "file": { "type": "string" },
+                "line": { "type": "integer" },
+                "correlation_id": { "type": "string" },
+                "rule_or_bdr": { "type": "string" },
+                "message": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "summary_status": {
+      "type": "string",
+      "enum": ["PASS", "FAIL", "ESCALATE_HUMAN", "PARTIAL_UNVERIFIED"]
+    }
+  },
+  "additionalProperties": false
+}

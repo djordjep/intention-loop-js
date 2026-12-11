@@ -1,0 +1,35 @@
+// Intention: intention/001-retry-board.html#constraints | BDR-001 | ADR-002
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import type { Db } from '../../app/db.ts';
+import { loginToken, seededDb, startApp } from '../helpers.ts';
+
+let db: Db;
+let app: { url: string; close: () => Promise<void> };
+before(async () => { db = seededDb(); app = await startApp(db); });
+after(async () => { await app.close(); db.raw.close(); });
+
+test('static files are served with security headers; traversal is refused', async () => {
+  const index = await fetch(`${app.url}/`);
+  assert.equal(index.status, 200);
+  assert.match(index.headers.get('content-security-policy') ?? '', /default-src 'self'/);
+  assert.equal(index.headers.get('x-content-type-options'), 'nosniff');
+  for (const path of ['/../schema.sql', '/%2e%2e/schema.sql', '/..%2fserver.ts', '/legacy/../../db.ts']) {
+    assert.equal((await fetch(`${app.url}${path}`)).status, 404, path);
+  }
+});
+
+test('correlation ID is echoed when safe and replaced when hostile', async () => {
+  const ok = await fetch(`${app.url}/healthz`, { headers: { 'x-correlation-id': 'unit_case_01' } });
+  assert.equal(ok.headers.get('x-correlation-id'), 'unit_case_01');
+  const hostile = await fetch(`${app.url}/healthz`, { headers: { 'x-correlation-id': '../../etc/passwd' } });
+  assert.match(hostile.headers.get('x-correlation-id') ?? '', /^srv_/);
+});
+
+test('unknown API routes 404 as JSON; auth precedes everything else', async () => {
+  assert.equal((await fetch(`${app.url}/api/nope`)).status, 404);
+  assert.equal((await fetch(`${app.url}/api/payments/1/retry`, { method: 'POST' })).status, 401);
+  const token = await loginToken(app.url);
+  const me = await fetch(`${app.url}/api/me`, { headers: { authorization: `Bearer ${token}` } });
+  assert.deepEqual(((await me.json()) as { tenant: unknown }).tenant, { id: 'acme', name: 'Acme Payments' });
+});

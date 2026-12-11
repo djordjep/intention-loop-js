@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Intention 001 · Workspace Retry Board</title>
+  <!-- PR-frozen on merge. Follow-up changes open intention/003-*. -->
+  <style>
+    *, *::before, *::after { box-sizing: border-box; min-width: 0; }
+    :root {
+      color-scheme: light dark;
+      text-wrap: pretty;
+      overflow-wrap: break-word;
+      --paper: light-dark(oklch(0.985 0 none), oklch(0.16 0 none));
+      --panel: light-dark(oklch(0.955 0 none), oklch(0.205 0 none));
+      --ink: light-dark(oklch(0.2 0 none), oklch(0.95 0 none));
+      --muted: light-dark(oklch(0.45 0 none), oklch(0.7 0 none));
+      --line: light-dark(oklch(0.84 0 none), oklch(0.3 0 none));
+      --accent: light-dark(oklch(0.47 0.13 230), oklch(0.74 0.12 230));
+      --accent-subtle: color-mix(in oklch, var(--accent) 12%, transparent);
+      --bad: light-dark(oklch(0.52 0.18 25), oklch(0.74 0.15 25));
+      --ok: light-dark(oklch(0.52 0.13 150), oklch(0.78 0.14 150));
+      --ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --serif: "Iowan Old Style", Palatino, Georgia, serif;
+      --text-body: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
+      --text-h1: clamp(1.75rem, 1.4rem + 1.5vw, 2.35rem);
+      --text-h2: clamp(1.25rem, 1.1rem + 0.6vw, 1.55rem);
+      --space-page: clamp(2rem, 1.5rem + 2vw, 3.5rem);
+    }
+    body { margin: 0; min-height: 100svh; font-family: var(--ui); font-size: var(--text-body); background: var(--paper); color: var(--ink); line-height: 1.55; }
+    h1, h2, h3 { text-wrap: balance; font-family: var(--serif); margin: 0; }
+    h1 { font-size: var(--text-h1); }
+    h2 { font-size: var(--text-h2); }
+    h3 { font-size: 1.05rem; font-family: var(--ui); }
+    svg { display: block; max-width: 100%; height: auto; }
+    a { color: var(--accent); }
+    .content-grid {
+      --gutter: 1.25rem; --content: 48rem; --breakout: 64rem;
+      display: grid;
+      grid-template-columns:
+        [full-width-start] minmax(var(--gutter), 1fr)
+        [breakout-start] minmax(0, calc((var(--breakout) - var(--content)) / 2))
+        [content-start] min(100% - var(--gutter) * 2, var(--content)) [content-end]
+        minmax(0, calc((var(--breakout) - var(--content)) / 2)) [breakout-end]
+        minmax(var(--gutter), 1fr) [full-width-end];
+      padding-block: var(--space-page);
+      row-gap: 1.5rem;
+    }
+    .content-grid > * { grid-column: content; }
+    .content-grid > .breakout { grid-column: breakout; }
+    .meta { color: var(--muted); font-size: 0.92rem; margin: 0; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 0.75rem; padding-block: 1rem; padding-inline: 1.15rem; display: grid; row-gap: 0.5rem; }
+    .diagram-card { background: var(--panel); border: 1px solid var(--line); border-radius: 0.75rem; padding: 1.15rem; margin: 0; display: grid; row-gap: 0.75rem; }
+    .wire { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 0.6rem; }
+    .wire > div { border: 1px dashed var(--line); border-radius: 0.5rem; padding: 0.6rem; display: grid; gap: 0.4rem; font-size: 0.85rem; }
+    .wire b { font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+    .chip { border-inline-start: 0.25rem solid var(--bad); background: var(--paper); border-radius: 0.35rem; padding: 0.35rem 0.5rem; }
+    .chip.ok { border-inline-start-color: var(--ok); }
+    section { display: grid; row-gap: 0.75rem; }
+    ul, ol { margin: 0; padding-inline-start: 1.3rem; display: grid; row-gap: 0.35rem; }
+    .tag { display: inline-block; font-size: 0.8rem; padding-inline: 0.45rem; border-radius: 0.35rem; background: var(--accent-subtle); }
+  </style>
+</head>
+<body>
+  <main class="content-grid" data-intention-id="001" data-status="merged">
+    <p class="meta"><a href="index.html">← Catalog</a> · Intention <code>001</code> · Status: <code>merged</code> (frozen) · Ledgers: <code>BDR-001</code> <code>BDR-003</code> <code>BDR-004</code> <code>BDR-005</code> <code>BDR-006</code> · <code>ADR-001</code> <code>ADR-002</code></p>
+
+    <header>
+      <h1>Workspace Retry Board</h1>
+      <p class="meta">Give each workspace's billing operator one board where failed card payments can be inspected, retried, and recorded — without ever seeing another workspace's money.</p>
+    </header>
+
+    <figure class="diagram-card breakout" aria-label="Board wireframe and request path">
+      <div class="wire" aria-hidden="true">
+        <div><b>Failed</b><span class="chip">Nordwind GmbH · €120.02<br>[Retry] [Attempts]</span><span class="chip">Café Łódź · €45.03</span></div>
+        <div><b>In retry</b><span class="chip">queued → retrying<br>polls every 600 ms</span></div>
+        <div><b>Recovered</b><span class="chip ok">Kite &amp; Co · $25.00</span></div>
+        <div><b>Abandoned</b><span class="chip">after 3 attempts<br>shows last reason</span></div>
+      </div>
+      <svg viewBox="0 0 720 120" role="img" aria-labelledby="flow-title">
+        <title id="flow-title">Browser to API to SQLite job table to worker to acquirer, all under one x-correlation-id</title>
+        <g fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="10" y="30" width="120" height="60" rx="10" /><rect x="160" y="30" width="120" height="60" rx="10" />
+          <rect x="310" y="30" width="120" height="60" rx="10" /><rect x="460" y="30" width="110" height="60" rx="10" />
+          <rect x="600" y="30" width="110" height="60" rx="10" />
+          <path d="M130 60h30M280 60h30M430 60h30M570 60h30" />
+        </g>
+        <g fill="currentColor" font-size="13" text-anchor="middle">
+          <text x="70" y="65">Browser</text><text x="220" y="65">HTTP API</text><text x="370" y="65">SQLite jobs</text>
+          <text x="515" y="65">Worker</text><text x="655" y="65">Acquirer</text>
+          <text x="360" y="18">x-correlation-id → .logs/runs/&lt;id&gt;.jsonl</text>
+        </g>
+      </svg>
+    </figure>
+
+    <section id="goals" aria-labelledby="h-goals">
+      <h2 id="h-goals">Goals</h2>
+      <ul>
+        <li>Operators sign in and see their workspace's payments grouped as Failed, In retry, Recovered, Abandoned.</li>
+        <li>One click on <em>Retry</em> queues a background retry and the card moves live through the columns.</li>
+        <li>Operators can record a failed charge reported outside the system (phone, email) so it can be retried.</li>
+        <li>Every request, job attempt, and SQL query of one user action shares one correlation trace.</li>
+      </ul>
+    </section>
+
+    <section id="non-goals" aria-labelledby="h-non-goals">
+      <h2 id="h-non-goals">Non-goals</h2>
+      <ul>
+        <li>No user management, invitations, or roles inside a workspace.</li>
+        <li>No refunds, partial captures, or currency conversion.</li>
+        <li>No customer-facing notifications (see open <code>BDR-007</code>).</li>
+        <li>No real card network: the acquirer is a sandbox service with deterministic test amounts.</li>
+      </ul>
+    </section>
+
+    <section id="constraints" aria-labelledby="h-constraints">
+      <h2 id="h-constraints">Constraints &amp; Decisions</h2>
+      <ul>
+        <li data-bdr="BDR-001"><span class="tag">BDR-001</span> Workspace comes from the session only; foreign payment IDs answer 404.</li>
+        <li data-bdr="BDR-003"><span class="tag">BDR-003</span> The Retry button is disabled while its request is in flight.</li>
+        <li data-bdr="BDR-004"><span class="tag">BDR-004</span> Customer names: any single script, no mixed-script words, no invisible characters.</li>
+        <li data-bdr="BDR-005"><span class="tag">BDR-005</span> Integer minor units 1–1,000,000, EUR or USD.</li>
+        <li data-bdr="BDR-006"><span class="tag">BDR-006</span> 8-hour sessions; failed sign-in throttle per email.</li>
+        <li data-adr="ADR-001"><span class="tag">ADR-001</span> Board list costs one SQL query per load (no per-card queries); budget 8 queries per request.</li>
+        <li data-adr="ADR-002"><span class="tag">ADR-002</span> The verification harness drives the app only over HTTP, the browser, and trace files.</li>
+      </ul>
+    </section>
+
+    <section id="journeys" aria-labelledby="h-journeys">
+      <h2 id="h-journeys">User Journeys (Layer-5 Oracle)</h2>
+      <article class="card" data-journey="J1">
+        <h3><code>J1</code> · Sign in and see only my workspace</h3>
+        <ol>
+          <li>Ana (Acme) signs in with email and password.</li>
+          <li>The board shows Acme's failed payments, including non-Latin names such as <q>Иван Петров</q>, and nothing from Globex.</li>
+          <li>No layout overflow, clipped text, or overlapping buttons at phone, tablet, or desktop width.</li>
+        </ol>
+      </article>
+      <article class="card" data-journey="J2">
+        <h3><code>J2</code> · Retry a payment through a transient outage</h3>
+        <ol>
+          <li>Ana clicks <em>Retry</em> on <q>Nordwind GmbH</q> (issuer briefly unavailable).</li>
+          <li>The card moves to In retry; the worker's first attempt gets a 503, the second is approved.</li>
+          <li>The card lands in Recovered showing 2 attempts; the trace shows one job, one retry, no 5xx from our API.</li>
+        </ol>
+      </article>
+      <article class="card" data-journey="J3">
+        <h3><code>J3</code> · Record a failed charge reported by phone</h3>
+        <ol>
+          <li>Ana enters customer, amount in cents, and currency, then submits.</li>
+          <li>The new card appears in Failed with zero attempts, ready to retry.</li>
+        </ol>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

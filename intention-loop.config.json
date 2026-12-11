@@ -1,0 +1,73 @@
+{
+  "$comment": "The only contract between harness/ and this repository. Copy harness/ elsewhere and rewrite this file.",
+  "intentionDir": "intention",
+  "bdr": "BDR.md",
+  "adrDir": "adr",
+  "traceDir": ".logs/runs",
+  "outDir": ".logs",
+  "incidentsDir": "incidents",
+  "catalogsDir": "catalogs",
+  "layer1": {
+    "typecheck": ["npx", "tsc", "--noEmit", "-p", "tsconfig.json"],
+    "sourceGlobs": ["app/**", "harness/**", "tests/**", "e2e/**", "catalogs/**"],
+    "boundaries": [
+      { "from": "harness/**", "disallow": ["app/**", "e2e/**", "catalogs/**", "tests/**", "incidents/**"], "reason": "ADR-002: harness/ must stay copy-portable" },
+      { "from": "e2e/**", "disallow": ["app/**"], "reason": "journeys are black-box: HTTP and browser only" },
+      { "from": "catalogs/**", "disallow": ["app/**"], "reason": "catalog scenarios are black-box: HTTP and browser only" }
+    ],
+    "unsafePatterns": [
+      { "id": "no-eval", "pattern": "\\beval\\s*\\(|\\bnew\\s+Function\\s*\\(", "globs": ["app/**/*.ts", "app/**/*.js", "harness/**/*.ts"], "message": "dynamic code evaluation is banned" },
+      { "id": "no-html-injection", "pattern": "\\.(?:innerHTML|outerHTML)\\s*=|insertAdjacentHTML\\s*\\(|document\\.write\\s*\\(", "globs": ["app/public/**/*.js"], "message": "render untrusted text with textContent / DOM nodes (BDR-004)" },
+      { "id": "no-sql-interpolation", "pattern": "\\.(?:prepare|exec)\\(\\s*`[^`]*\\$\\{", "globs": ["app/**/*.ts"], "message": "SQL must use bound parameters, never template interpolation" },
+      { "id": "no-client-tenant", "pattern": "\\b(?:body|query|params|parsed\\.value)\\??\\.tenant(?:_id|Id)\\b", "globs": ["app/**/*.ts"], "message": "tenant comes from the session principal only (BDR-001)" },
+      { "id": "no-shell-exec", "pattern": "\\bexec(?:Sync)?\\s*\\(\\s*`", "globs": ["app/**/*.ts", "harness/**/*.ts"], "message": "shell string execution is banned; use spawn with argv" }
+    ],
+    "secretScan": { "exclude": [".cursor/**", ".claude/**", "package-lock.json", "incidents/**/*.jsonl"] },
+    "css": { "globs": ["app/public/**/*.css", "app/public/**/*.html"] },
+    "provenance": { "globs": ["tests/regression/**/*.ts", "e2e/journeys/**/*.ts", "catalogs/**/*.ts"] },
+    "baseline": "layer1-baseline.json"
+  },
+  "runtime": {
+    "start": ["node", "--disable-warning=ExperimentalWarning", "app/main.ts"],
+    "env": {
+      "HOST": "127.0.0.1",
+      "PORT": "{port}",
+      "ACQUIRER_PORT": "{port2}",
+      "DB_PATH": "{tmp}/runtime.db",
+      "RETRY_BASE_MS": "40",
+      "ACQUIRER_TIMEOUT_MS": "400",
+      "WORKER_POLL_MS": "20"
+    },
+    "baseUrl": "http://127.0.0.1:{port}",
+    "health": "/healthz",
+    "vars": { "acquirerUrl": "http://127.0.0.1:{port2}", "retryBaseMs": "40", "acquirerTimeoutMs": "400" },
+    "browserUi": true,
+    "viewports": [
+      { "width": 360, "height": 740 },
+      { "width": 768, "height": 1024 },
+      { "width": 1280, "height": 800 }
+    ],
+    "scenarios": ["e2e/journeys/*.ts", "catalogs/*/*.ts"],
+    "budgets": {
+      "max_sql_per_request": 8,
+      "max_request_ms": 1500,
+      "max_http_5xx": 0,
+      "max_errors": 0,
+      "max_attempts_per_job": 3,
+      "max_open_jobs_per_entity": 1,
+      "max_console_errors": 0,
+      "max_long_task_ms": 250,
+      "max_overflow_nodes": 0,
+      "max_clipped_nodes": 0,
+      "max_overlapping_targets": 0
+    }
+  },
+  "review": {
+    "sliceGlobs": ["app/**/*.ts", "app/public/app.js"],
+    "testFor": { "from": "app/(.+)\\.(?:ts|js)$", "to": "tests/unit/$1.test.ts" },
+    "wiringGlobs": ["app/schema.sql", "app/**/*.ts", "intention-loop.config.json", "docker-compose.yml"],
+    "maxLeaves": 16,
+    "maxRounds": 3,
+    "highRiskGlobs": ["app/auth.ts", "app/payments.ts", "app/worker.ts", "app/server.ts", "app/schema.sql"]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": "INC-001",
+  "title": "Payment charged twice when retried from two tabs on a slow connection",
+  "intention_ref": "intention/001-retry-board.html#J2",
+  "trace": "trace.jsonl",
+  "pre_fix_patch": "pre-fix.patch",
+  "reproduce": "node incidents/INC-001-double-retry/reproduce.ts <baseUrl> <acquirerUrl> [correlationId]",
+  "ledgers": { "superseded": ["BDR-003"], "added": ["BDR-008", "ADR-003"] },
+  "missed_seam": "Intention 001 constrained only the UI (BDR-003: disable the button). The retry route read the status, awaited the request body, then wrote; requests whose bodies arrived late all passed the read, so each enqueued a job and the acquirer charged twice behind two 202 responses.",
+  "missed_cell": "Layer 4 x Correctness: no trace budget on concurrent jobs per entity; Layer 3 x Correctness: read-check-await-write across a trust boundary.",
+  "doors": {
+    "regression_test": {
+      "file": "tests/regression/inc-001-double-retry.test.ts",
+      "command": ["node", "--disable-warning=ExperimentalWarning", "--test", "tests/regression/inc-001-double-retry.test.ts"]
+    },
+    "gate": {
+      "kind": "trace-budget",
+      "rule": "open-jobs-per-entity",
+      "budget": "runtime.budgets.max_open_jobs_per_entity"
+    },
+    "catalog": {
+      "file": "catalogs/misuse/double-submit.ts",
+      "scenario": "misuse/double-submit"
+    }
+  }
+}

@@ -1,0 +1,5 @@
+/* Legacy print stylesheet inherited from the pre-intention-loop billing app.
+   Quarantined in layer1-baseline.json; touching this file removes the quarantine. */
+body { background: #fff; color: #111; }
+.topbar, .actions, .record, .toast { display: none; }
+.pay-card { border: 1px solid #999; margin-left: 12px; padding-left: 8px; page-break-inside: avoid; }

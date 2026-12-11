@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Retry Board</title>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/legacy/print.css" media="print">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1 class="brand">Retry Board</h1>
+    <p class="who" data-testid="who" hidden></p>
+    <button type="button" class="ghost" data-action="logout" hidden>Sign out</button>
+  </header>
+
+  <main class="shell">
+    <section class="login card" data-view="login" aria-labelledby="login-title">
+      <h2 id="login-title">Sign in to your workspace</h2>
+      <form data-form="login">
+        <fieldset disabled>
+          <label>Email <input name="email" type="email" autocomplete="username" required value="ana@acme.test"></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+          <button type="submit">Sign in</button>
+        </fieldset>
+      </form>
+      <p class="hint">Demo: <code>ana@acme.test</code> / <code>retry-acme</code> or <code>bo@globex.test</code> / <code>retry-globex</code></p>
+    </section>
+
+    <section class="board" data-view="board" hidden aria-label="Failed payments board">
+      <form class="record card" data-form="record" aria-labelledby="record-title">
+        <h2 id="record-title">Record a failed charge</h2>
+        <fieldset disabled>
+          <label>Customer <input name="customer" required maxlength="80" autocomplete="off"></label>
+          <label>Amount (cents) <input name="amount_cents" type="number" min="1" max="1000000" step="1" required></label>
+          <label>Currency
+            <select name="currency"><option>EUR</option><option>USD</option></select>
+          </label>
+          <button type="submit">Record</button>
+        </fieldset>
+      </form>
+
+      <div class="columns">
+        <section class="column" data-column="failed" aria-labelledby="col-failed"><h2 id="col-failed">Failed</h2><ul class="cards" data-list="failed"></ul></section>
+        <section class="column" data-column="active" aria-labelledby="col-active"><h2 id="col-active">In retry</h2><ul class="cards" data-list="active"></ul></section>
+        <section class="column" data-column="succeeded" aria-labelledby="col-succeeded"><h2 id="col-succeeded">Recovered</h2><ul class="cards" data-list="succeeded"></ul></section>
+        <section class="column" data-column="abandoned" aria-labelledby="col-abandoned"><h2 id="col-abandoned">Abandoned</h2><ul class="cards" data-list="abandoned"></ul></section>
+      </div>
+    </section>
+  </main>
+
+  <dialog class="details" data-dialog="details" aria-labelledby="details-title">
+    <h2 id="details-title">Attempts</h2>
+    <ol data-list="attempts"></ol>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </dialog>
+
+  <template id="card-template">
+    <li class="pay-card">
+      <p class="customer"></p>
+      <p class="amount"></p>
+      <p class="meta"><span class="status chip"></span> <span class="attempts"></span></p>
+      <p class="error"></p>
+      <div class="actions">
+        <button type="button" data-action="retry">Retry</button>
+        <button type="button" class="ghost" data-action="details">Attempts</button>
+      </div>
+    </li>
+  </template>
+
+  <output class="toast" role="status" aria-live="polite" data-testid="toast"></output>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "$comment": "Brownfield quarantine: legacy (file, rule) violation counts that may not grow. Touching a quarantined file lifts its quarantine. Counts only ratchet down (npm run verify:layer1 -- --update-baseline).",
+  "quarantine": [
+    {
+      "file": "app/public/legacy/print.css",
+      "rule": "css-raw-color",
+      "count": 2,
+      "reason": "Legacy print stylesheet predates the oklch token set; any edit must convert it to tokens.",
+      "since": "2026-12-11"
+    },
+    {
+      "file": "app/public/legacy/print.css",
+      "rule": "css-physical-property",
+      "count": 1,
+      "reason": "Legacy print stylesheet uses physical margins; any edit must convert it to logical properties.",
+      "since": "2026-12-11"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "name": "intention-loop-js",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning app/main.ts",
+    "migrate": "node --disable-warning=ExperimentalWarning app/cli.ts migrate",
+    "seed": "node --disable-warning=ExperimentalWarning app/cli.ts seed",
+    "doctor": "node --disable-warning=ExperimentalWarning app/cli.ts doctor",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 \"tests/**/*.test.ts\" \"harness/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "verify:layer1": "node --disable-warning=ExperimentalWarning harness/verify/layer1.ts",
+    "verify:runtime": "node --disable-warning=ExperimentalWarning harness/verify/runtime.ts",
+    "verify:traces": "node --disable-warning=ExperimentalWarning harness/lib/schema.ts --schema harness/schemas/trace-span.schema.json .logs/runs/*.jsonl",
+    "verify:budgets": "node --disable-warning=ExperimentalWarning harness/verify/trace-budget.ts .logs/runs/*.jsonl",
+    "review": "node --disable-warning=ExperimentalWarning harness/review/index.ts",
+    "reinforce": "node --disable-warning=ExperimentalWarning harness/reinforce/index.ts",
+    "reinforce:check": "node --disable-warning=ExperimentalWarning harness/reinforce/index.ts --check",
+    "verify": "npm run verify:layer1 && npm test && npm run verify:runtime && npm run reinforce && npm run review"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "playwright": "^1.61.0",
+    "typescript": "^7.0.2"
+  }
+}

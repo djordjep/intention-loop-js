@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Intention Catalog · Retry Board</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; min-width: 0; }
+    :root {
+      color-scheme: light dark;
+      --paper: light-dark(oklch(0.985 0 none), oklch(0.16 0 none));
+      --panel: light-dark(oklch(0.955 0 none), oklch(0.205 0 none));
+      --ink: light-dark(oklch(0.2 0 none), oklch(0.95 0 none));
+      --muted: light-dark(oklch(0.45 0 none), oklch(0.7 0 none));
+      --line: light-dark(oklch(0.84 0 none), oklch(0.3 0 none));
+      --accent: light-dark(oklch(0.47 0.13 230), oklch(0.74 0.12 230));
+      --ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --text-body: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
+      --space-page: clamp(2rem, 1.5rem + 2vw, 3.5rem);
+    }
+    body { margin: 0; min-height: 100svh; font-family: var(--ui); font-size: var(--text-body); background: var(--paper); color: var(--ink); line-height: 1.55; }
+    a { color: var(--accent); }
+    main { inline-size: min(100% - 2.5rem, 54rem); margin-inline: auto; padding-block: var(--space-page); display: grid; row-gap: 1.25rem; }
+    h1 { margin: 0; }
+    .lede { color: var(--muted); margin: 0; }
+    .table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 0.75rem; overflow-x: auto; }
+    table { inline-size: 100%; border-collapse: collapse; }
+    th, td { text-align: start; padding-block: 0.7rem; padding-inline: 0.85rem; border-block-end: 1px solid var(--line); vertical-align: top; }
+    th { font-size: 0.78rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+    tr:last-child td { border-block-end: 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Intention Catalog</h1>
+    <p class="lede">Append-only proposals for substantial changes. Editable on the authoring PR; frozen on merge (enforced by the <code>intention-frozen</code> Layer-1 check).</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>ID</th><th>Intention</th><th>Format</th><th>Status</th><th>BDR / ADR</th></tr></thead>
+        <tbody>
+          <tr data-intention-id="001" data-status="merged">
+            <td><code>001</code></td><td><a href="001-retry-board.html">Workspace Retry Board</a></td><td>HTML</td><td>Merged (frozen)</td>
+            <td><code>BDR-001</code> <code>BDR-003</code>→<code>BDR-008</code> <code>BDR-004</code> <code>BDR-005</code> <code>BDR-006</code> · <code>ADR-001</code> <code>ADR-002</code></td>
+          </tr>
+          <tr data-intention-id="002" data-status="merged">
+            <td><code>002</code></td><td><a href="002-bounded-retry-worker.md">Bounded Retry Worker</a></td><td>Markdown + Mermaid</td><td>Merged (frozen)</td>
+            <td><code>BDR-002</code> <code>BDR-009</code> <code>BDR-007</code> (open) · <code>ADR-001</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="lede">Post-merge incident: <code>INC-001</code> (double retry) superseded <code>BDR-003</code> with <code>BDR-008</code> and added <code>ADR-003</code>, without editing 001.</p>
+  </main>
+</body>
+</html>
