@@ -2,13 +2,14 @@
 // The local OpenAI-compatible server below exists to test the client protocol and routing.
 // It never answers PASS, so no test here can be satisfied by a fabricated approval.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { BDR, fixtureRepo, INTENTION_HTML } from '../lib/fixture.ts';
 import { REVIEW_VERDICT_SCHEMA, validator } from '../lib/schema.ts';
-import { signatures } from './context.ts';
+import { reviewScope, signatures } from './context.ts';
 import { review } from './index.ts';
 import { parseAnswer, routing } from './llm.ts';
 
@@ -76,6 +77,80 @@ test('signature extraction never leaks a function body (Layer-3 readers see cont
   assert.ok(sig.includes('export function retry(db: Db, id: number): boolean'));
   assert.ok(sig.includes('export interface Row { id: number }'));
   assert.ok(!sig.includes('BODY_MARKER'));
+});
+
+test('review scope on a local multi-commit branch covers every branch commit, not just HEAD~1', (t) => {
+  if (spawnSync('git', ['--version']).status !== 0) { t.skip('git not installed'); return; }
+  const cfg = fixtureRepo(FILES);
+  const g = (...args: string[]): void => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: cfg.root, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  g('init', '-q', '-b', 'main');
+  g('add', '-A');
+  g('commit', '-q', '-m', 'base');
+  g('switch', '-q', '-c', 'feature/x');
+  writeFileSync(join(cfg.root, 'src/db.ts'), `${FILES['src/db.ts']}// first\n`);
+  g('commit', '-q', '-am', 'one');
+  writeFileSync(join(cfg.root, 'src/payments.ts'), `${FILES['src/payments.ts']}// second\n`);
+  g('commit', '-q', '-am', 'two');
+  const saved = process.env.REVIEW_BASE;
+  delete process.env.REVIEW_BASE;
+  try {
+    const scope = reviewScope(cfg);
+    assert.deepEqual(scope.changed, ['src/db.ts', 'src/payments.ts']);
+    g('switch', '-q', 'main');
+    assert.equal(reviewScope(cfg).base, null, 'on main with one commit there is no earlier base: the whole tree is reviewed');
+  } finally {
+    if (saved !== undefined) process.env.REVIEW_BASE = saved;
+  }
+});
+
+test('signature extraction keeps multi-line function headers and multi-line union types whole', () => {
+  const src = [
+    'export type Decision =',
+    "  | { kind: 'succeeded' }",
+    "  | { kind: 'retry'; delayMs: number };",
+    'export type Short = "a" | "b";',
+    'export type Loose =',
+    "  | 'x'",
+    "  | 'y'",
+    '',
+    'export function createPayment(',
+    '  db: Db, tenantId: string,',
+    '): { payment: View; created: boolean } {',
+    '  const BODY_ONE = 1;',
+    '  return { payment: BODY_ONE, created: true };',
+    '}',
+    'export async function load(id: number): Promise<View> {',
+    '  return BODY_TWO;',
+    '}',
+    'export const pick = (a: number,',
+    '  b: number): number => {',
+    '  return BODY_THREE;',
+    '};',
+    'export const max = (a: number, b: number): number => BODY_FOUR(a, b);',
+    'export const LIMIT = 3;',
+  ].join('\n');
+  const sig = signatures(src);
+  assert.equal(sig, [
+    'export type Decision =',
+    "  | { kind: 'succeeded' }",
+    "  | { kind: 'retry'; delayMs: number };",
+    'export type Short = "a" | "b";',
+    'export type Loose =',
+    "  | 'x'",
+    "  | 'y'",
+    'export function createPayment(',
+    '  db: Db, tenantId: string,',
+    '): { payment: View; created: boolean }',
+    'export async function load(id: number): Promise<View>',
+    'export const pick = (a: number,',
+    '  b: number): number => …',
+    'export const max = (a: number, b: number): number => …',
+    'export const LIMIT = 3;',
+  ].join('\n'));
+  assert.ok(!/BODY_/.test(sig));
 });
 
 test('without a configured reviewer every LLM cell is UNVERIFIED and nothing is called', async () => {

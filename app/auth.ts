@@ -52,8 +52,8 @@ export function authenticate(db: Db, token: string | null, now: number): Princip
   return { userId: row.user_id, tenantId: row.tenant_id, tenantName: row.tenant_name, email: row.email, name: row.name };
 }
 
-/** Fixed-window limiter on failed logins per key (BDR-006). */
-export function createLoginLimiter(maxFailures: number, windowMs: number) {
+/** Fixed-window limiter on failed logins per key (BDR-006). Expired keys are pruned once the map passes pruneAt. */
+export function createLoginLimiter(maxFailures: number, windowMs: number, pruneAt = 1024) {
   const failures = new Map<string, { count: number; resetAt: number }>();
   return {
     blocked(key: string, now: number): boolean {
@@ -61,10 +61,14 @@ export function createLoginLimiter(maxFailures: number, windowMs: number) {
       return !!entry && entry.resetAt > now && entry.count >= maxFailures;
     },
     fail(key: string, now: number): void {
+      if (failures.size >= pruneAt) {
+        for (const [k, e] of failures) if (e.resetAt <= now) failures.delete(k);
+      }
       const entry = failures.get(key);
       if (!entry || entry.resetAt <= now) failures.set(key, { count: 1, resetAt: now + windowMs });
       else entry.count++;
     },
     reset(key: string): void { failures.delete(key); },
+    size(): number { return failures.size; },
   };
 }

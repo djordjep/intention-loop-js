@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { HarnessConfig } from '../lib/config.ts';
 import { matchesAny, walk } from '../lib/files.ts';
 import { bdrSections, loadIntentions, type Intention } from '../lib/intention.ts';
-import { git } from '../lib/proc.ts';
+import { git, mergeBases } from '../lib/proc.ts';
 import type { ScenarioResult } from '../verify/runtime.ts';
 
 export interface Scope {
@@ -34,10 +34,10 @@ const block = (title: string, body: string): string => `<context name="${title}"
 
 function defaultBase(root: string): string | null {
   if (process.env.REVIEW_BASE) return process.env.REVIEW_BASE;
-  const head = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+  const head = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])?.trim();
   if (!head) return null;
-  const upstream = git(root, ['merge-base', 'HEAD', 'origin/main'])?.trim();
-  if (upstream && upstream !== head.trim()) return upstream;
+  const branchPoint = mergeBases(root).find((b) => b.sha !== head);
+  if (branchPoint) return branchPoint.sha;
   return git(root, ['rev-parse', '--verify', '--quiet', 'HEAD~1^{commit}']) ? 'HEAD~1' : null;
 }
 
@@ -78,21 +78,42 @@ export function reviewScope(cfg: HarnessConfig, baseArg?: string): Scope {
 export function signatures(text: string): string {
   const out: string[] = [];
   const src = text.split('\n');
+  const depthOf = (s: string): number => (s.match(/[{([]/g)?.length ?? 0) - (s.match(/[})\]]/g)?.length ?? 0);
   for (let i = 0; i < src.length; i++) {
     const l = src[i] as string;
     if (/^import\s/.test(l)) { out.push(l); continue; }
     if (!/^export\s/.test(l)) continue;
-    if (/^export\s+(interface|type)\s/.test(l)) {
-      const start = i;
-      let depth = 0;
-      do {
-        const cur = src[i] as string;
-        depth += (cur.match(/[{(]/g)?.length ?? 0) - (cur.match(/[})]/g)?.length ?? 0);
-      } while (depth > 0 && ++i < src.length && i - start < 40);
+    const start = i;
+    if (/^export\s+interface\s/.test(l)) {
+      let depth = depthOf(l);
+      while (depth > 0 && ++i < src.length && i - start < 40) depth += depthOf(src[i] as string);
       out.push(...src.slice(start, i + 1));
-      continue;
+    } else if (/^export\s+type\s/.test(l)) {
+      // A type alias ends at depth 0 on a line that neither dangles (`=`, `|`, `&`, `,`) nor is continued by a leading `|` / `&`.
+      let depth = 0;
+      for (; i < src.length && i - start < 40; i++) {
+        const cur = src[i] as string;
+        depth += depthOf(cur);
+        const next = src[i + 1] ?? '';
+        if (depth <= 0 && (/;\s*$/.test(cur) || (!/[=|&,(<{[]\s*$/.test(cur) && !/^\s*[|&]/.test(next)))) break;
+      }
+      out.push(...src.slice(start, i + 1));
+    } else if (/^export\s+(async\s+)?function\b|^export\s+const\s+\w+\s*=\s*(async\s*)?\(/.test(l)) {
+      // Header runs to the first line ending in the body's `{` at depth 0 (return-type object literals stay balanced).
+      let depth = 0;
+      for (; i < src.length && i - start < 15; i++) {
+        const cur = src[i] as string;
+        const bodyOpen = /\{\s*$/.test(cur);
+        depth += depthOf(bodyOpen ? cur.replace(/\{\s*$/, '') : cur);
+        if (depth <= 0 && (bodyOpen || /;\s*$/.test(cur) || /=>\s*[^{\s]/.test(cur))) break;
+      }
+      const header = src.slice(start, Math.min(i, src.length - 1) + 1);
+      const last = header.length - 1;
+      header[last] = (header[last] as string).replace(/\s*=>\s*\{\s*$/, ' => …').replace(/\s*\{\s*$/, '').replace(/(=>)\s*[^{\s].*$/, '$1 …');
+      out.push(...header);
+    } else {
+      out.push(l.replace(/\s*\{\s*$/, ''));
     }
-    out.push(l.replace(/\s*\{\s*$/, '').replace(/\s*=>\s*\{.*$/, ' => …'));
   }
   return out.join('\n');
 }

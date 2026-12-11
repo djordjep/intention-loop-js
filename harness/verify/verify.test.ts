@@ -130,6 +130,36 @@ test('freeze on merge: pages already on main are immutable, pages new on the bra
   assert.match(v[0]?.message ?? '', /modified.*frozen since main/);
 });
 
+test('a quarantined file touched in a committed branch change stays un-quarantined (diff vs merge-base, not HEAD)', async (t) => {
+  if (spawnSync('git', ['--version']).status !== 0) { t.skip('git not installed'); return; }
+  const cfg = fixtureRepo({
+    'src/legacy.css': '.x { color: #fff; }\n',
+    'layer1-baseline.json': JSON.stringify({ quarantine: [{ file: 'src/legacy.css', rule: 'css-raw-color', count: 1, reason: 'legacy' }] }),
+  });
+  const g = (...args: string[]): void => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: cfg.root, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  g('init', '-q', '-b', 'main');
+  g('add', '-A');
+  g('commit', '-q', '-m', 'legacy');
+  const saved = process.env.LAYER1_BASE;
+  delete process.env.LAYER1_BASE;
+  try {
+    assert.equal((await runLayer1(cfg)).status, 'PASS', 'untouched legacy debt is quarantined');
+    g('switch', '-q', '-c', 'feature/print');
+    writeFileSync(join(cfg.root, 'src/legacy.css'), '.x { color: #fff; }\n.y { padding: 1rem; }\n');
+    assert.match((await runLayer1(cfg)).failures[0]?.message ?? '', /quarantine lifted/, 'uncommitted edit');
+    g('commit', '-q', '-am', 'touch legacy print sheet');
+    const r = await runLayer1(cfg);
+    assert.equal(r.status, 'FAIL');
+    assert.match(r.failures[0]?.message ?? '', /quarantine lifted/, 'committed edit on the branch');
+    assert.deepEqual(r.touched, ['src/legacy.css']);
+  } finally {
+    if (saved !== undefined) process.env.LAYER1_BASE = saved;
+  }
+});
+
 const span = (kind: Span['kind'], meta: Record<string, unknown> = {}, extra: Partial<Span> = {}, ts = 0): Span =>
   ({ correlation_id: 'c1', ts: new Date(1_700_000_000_000 + ts).toISOString(), source: 'http', kind, name: kind, meta, ...extra });
 

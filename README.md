@@ -108,6 +108,7 @@ The runner opens its own contexts and never closes your browser. Other switches:
 - **Honesty rules:**
   - Without a configured reviewer, every LLM cell is `UNVERIFIED` and the summary is `PARTIAL_UNVERIFIED` (exit 0, or 4 with `--require-llm`).
   - A malformed reply or failed call is also `UNVERIFIED`. Nothing defaults to `PASS`.
+- **Reading `cells[]`:** a `(layer, lens)` pair can appear twice, once as a deterministic cell (`model: deterministic-*`) and once as an LLM cell. This happens for Layer 4 correctness/security/history and Layer 5 correctness/security. Key cells by `(layer, lens, model)`. A pair is satisfied only when every cell for it is `PASS`.
 - **Rounds** are counted per distinct diff and capped at 3. A capped run, or any `ESCALATE` cell, gives `ESCALATE_HUMAN` (exit 3). Findings are classified `CONFORM_LOCALLY` or `ESCALATE_LAYER_0`.
 
 | Variable | Meaning |

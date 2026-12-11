@@ -24,6 +24,11 @@ const scenario: Scenario = {
     }
     assert.equal((await post('[1,2,3]')).status, 422);
 
+    for (const path of ['/%E0%A4%A', '/%c0%af', '/%', '/..%c0%af..%c0%afschema.sql']) {
+      const res = await ctx.api('GET', path);
+      assert.equal(res.status, 404, `malformed percent-encoding ${path}`);
+    }
+
     const sqlName = "Robert'); DROP TABLE payments;--";
     const templateName = '{{7*7}} ${7*7} <img src=x onerror=alert(1)>';
     for (const customer of [sqlName, templateName]) {

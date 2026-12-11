@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join, normalize, sep } from 'node:path';
+import { extname, resolve, sep } from 'node:path';
 
 export const MAX_BODY_BYTES = 16 * 1024;
 
@@ -55,10 +55,18 @@ const TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
 };
 
+/** Returns false (caller answers 404) for anything that is not a known file inside root. */
 export async function serveStatic(root: string, pathname: string, res: ServerResponse): Promise<boolean> {
-  const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
-  const file = normalize(join(root, rel));
-  if (!file.startsWith(root + sep) || !TYPES[extname(file)]) return false;
+  const base = resolve(root);
+  let rel: string;
+  try {
+    rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
+  } catch {
+    return false;
+  }
+  if (rel.includes('\0')) return false;
+  const file = resolve(base, rel);
+  if (!file.startsWith(base + sep) || !TYPES[extname(file)]) return false;
   try {
     const body = await readFile(file);
     res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': TYPES[extname(file)] as string, 'cache-control': 'no-cache' });

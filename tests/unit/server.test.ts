@@ -19,6 +19,14 @@ test('static files are served with security headers; traversal is refused', asyn
   }
 });
 
+test('malformed percent-encoding in a static path is a 404, not a 500', async () => {
+  for (const path of ['/%E0%A4%A', '/%c0%af', '/%', '/app.css%ZZ', '/%00index.html']) {
+    const res = await fetch(`${app.url}${path}`);
+    assert.equal(res.status, 404, path);
+    assert.equal((await res.json() as { error: string }).error, 'not_found', path);
+  }
+});
+
 test('correlation ID is echoed when safe and replaced when hostile', async () => {
   const ok = await fetch(`${app.url}/healthz`, { headers: { 'x-correlation-id': 'unit_case_01' } });
   assert.equal(ok.headers.get('x-correlation-id'), 'unit_case_01');

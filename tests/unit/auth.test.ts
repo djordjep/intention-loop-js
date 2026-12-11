@@ -42,3 +42,19 @@ test('failed-login limiter blocks after N failures within the window', () => {
   limiter.fail('b', 0); limiter.fail('b', 0); limiter.reset('b');
   assert.equal(limiter.blocked('b', 1), false);
 });
+
+test('failed-login limiter prunes expired keys under a random-email burst', () => {
+  const limiter = createLoginLimiter(5, 1000, 100);
+  for (let i = 0; i < 100; i++) limiter.fail(`burst-${i}@x.test`, 0);
+  limiter.fail('live@x.test', 500);
+  for (let i = 0; i < 4; i++) limiter.fail('live@x.test', 500);
+  assert.equal(limiter.size(), 101, 'nothing has expired yet, nothing is pruned');
+  // 5,000 distinct emails, one every 10 ms: at most ~100 are inside any 1 s window.
+  for (let i = 0; i < 5000; i++) limiter.fail(`late-${i}@x.test`, 1200 + i * 10);
+  assert.ok(limiter.size() <= 201, `map stays bounded by live keys (${limiter.size()})`);
+  assert.equal(limiter.blocked('live@x.test', 1600), false, 'expired window');
+  const t = 1200 + 5000 * 10;
+  for (let i = 0; i < 5; i++) limiter.fail('hot@x.test', t);
+  for (let i = 0; i < 300; i++) limiter.fail(`after-${i}@x.test`, t + 1);
+  assert.equal(limiter.blocked('hot@x.test', t + 2), true, 'live entries survive pruning');
+});

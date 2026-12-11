@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { loadConfig, outPath, type HarnessConfig } from '../lib/config.ts';
 import { matchesAny, readText, walk } from '../lib/files.ts';
 import { loadIntentions } from '../lib/intention.ts';
-import { git, run } from '../lib/proc.ts';
+import { git, MAIN_BRANCHES, mergeBases, run } from '../lib/proc.ts';
 import { checkBoundaries, checkCss, checkPatterns, checkProvenance, checkSecrets, type Violation } from './layer1-rules.ts';
 
 export interface BaselineEntry { file: string; rule: string; count: number; reason: string; since?: string }
@@ -24,8 +24,11 @@ export interface Layer1Report {
 
 const BINARY = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|db|sqlite|zip|gz)$/i;
 
-/** Files changed vs LAYER1_BASE (default HEAD) plus untracked files; null when there is no git history. */
-export function touchedFiles(root: string, base = process.env.LAYER1_BASE ?? 'HEAD'): Set<string> | null {
+/**
+ * Files changed vs LAYER1_BASE (default: merge-base with main, so commits already made on a
+ * branch still count as touched; else HEAD) plus untracked files. Null when there is no git history.
+ */
+export function touchedFiles(root: string, base = process.env.LAYER1_BASE ?? freezeBase(root)?.sha ?? 'HEAD'): Set<string> | null {
   if (git(root, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`]) === null) return null;
   const changed = git(root, ['diff', '--name-only', base, '--', '.']) ?? '';
   const untracked = git(root, ['ls-files', '--others', '--exclude-standard']) ?? '';
@@ -38,12 +41,7 @@ export function touchedFiles(root: string, base = process.env.LAYER1_BASE ?? 'HE
  * else the merge-base with the main branch. Pages added on the current branch stay editable.
  */
 export function freezeBase(root: string): { ref: string; sha: string } | null {
-  const candidates = process.env.LAYER1_FREEZE_BASE ? [process.env.LAYER1_FREEZE_BASE] : ['origin/main', 'main', 'origin/master', 'master'];
-  for (const ref of candidates) {
-    const sha = git(root, ['merge-base', 'HEAD', ref])?.trim();
-    if (sha) return { ref, sha };
-  }
-  return null;
+  return mergeBases(root, process.env.LAYER1_FREEZE_BASE ? [process.env.LAYER1_FREEZE_BASE] : MAIN_BRANCHES)[0] ?? null;
 }
 
 /** A merged page (present at the base) that is modified, renamed or deleted in the working tree. */

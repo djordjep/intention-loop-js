@@ -23,3 +23,13 @@ export function git(root: string, args: string[]): string | null {
   const res = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
   return res.status === 0 ? res.stdout : null;
 }
+
+/** Integration branches a feature branch is measured against, in preference order. */
+export const MAIN_BRANCHES = ['origin/main', 'main', 'origin/master', 'master'];
+
+export function mergeBases(root: string, refs = MAIN_BRANCHES): Array<{ ref: string; sha: string }> {
+  return refs.flatMap((ref) => {
+    const sha = git(root, ['merge-base', 'HEAD', ref])?.trim();
+    return sha ? [{ ref, sha }] : [];
+  });
+}
