@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { loadConfig, outPath, type HarnessConfig } from '../lib/config.ts';
 import { matchesAny, readText, walk } from '../lib/files.ts';
-import { indexStatuses, loadIntentions } from '../lib/intention.ts';
+import { loadIntentions } from '../lib/intention.ts';
 import { git, run } from '../lib/proc.ts';
 import { checkBoundaries, checkCss, checkPatterns, checkProvenance, checkSecrets, type Violation } from './layer1-rules.ts';
 
@@ -31,6 +31,30 @@ export function touchedFiles(root: string, base = process.env.LAYER1_BASE ?? 'HE
   const untracked = git(root, ['ls-files', '--others', '--exclude-standard']) ?? '';
   const prefix = (git(root, ['rev-parse', '--show-prefix']) ?? '').trim();
   return new Set(`${changed}\n${untracked}`.split('\n').filter(Boolean).map((f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f)));
+}
+
+/**
+ * The commit an intention page must already exist in to count as merged: LAYER1_FREEZE_BASE,
+ * else the merge-base with the main branch. Pages added on the current branch stay editable.
+ */
+export function freezeBase(root: string): { ref: string; sha: string } | null {
+  const candidates = process.env.LAYER1_FREEZE_BASE ? [process.env.LAYER1_FREEZE_BASE] : ['origin/main', 'main', 'origin/master', 'master'];
+  for (const ref of candidates) {
+    const sha = git(root, ['merge-base', 'HEAD', ref])?.trim();
+    if (sha) return { ref, sha };
+  }
+  return null;
+}
+
+/** A merged page (present at the base) that is modified, renamed or deleted in the working tree. */
+export function frozenViolations(root: string, dir: string, base: { ref: string; sha: string }): Violation[] {
+  const out = git(root, ['diff', '--name-status', '--relative', '--find-renames', base.sha, '--', dir]) ?? '';
+  return out.split('\n').filter(Boolean).flatMap((line) => {
+    const [status = '', from = ''] = line.split('\t');
+    if (status.startsWith('A') || !/\/\d{3}-[\w-]+\.(html|md)$/.test(from)) return [];
+    const what = status.startsWith('D') ? 'deleted' : status.startsWith('R') ? 'renamed' : 'modified';
+    return [{ rule: 'intention-frozen', file: from, line: 1, message: `merged intention page ${what}; it is frozen since ${base.ref} — open a new numbered page and supersede in BDR.md instead` }];
+  });
 }
 
 export function applyBaseline(violations: Violation[], baseline: Baseline, touched: Set<string> | null) {
@@ -95,11 +119,9 @@ export async function runLayer1(cfg: HarnessConfig, opts: { updateBaseline?: boo
   checks.push(timed('intention-hooks', () => loadIntentions(root, cfg.intentionDir).flatMap((i) =>
     i.missingHooks.map((h) => ({ rule: 'intention-hooks', file: i.file, line: 1, message: `missing semantic hook ${h}` })))));
 
-  const statuses = indexStatuses(root, cfg.intentionDir);
-  checks.push(touched
-    ? timed('intention-frozen', () => loadIntentions(root, cfg.intentionDir)
-      .filter((i) => statuses.get(i.number) === 'merged' && touched.has(i.file))
-      .map((i) => ({ rule: 'intention-frozen', file: i.file, line: 1, message: 'merged intention pages are immutable; open a new numbered page instead' })))
+  const base = freezeBase(root);
+  checks.push(base
+    ? timed('intention-frozen', () => frozenViolations(root, cfg.intentionDir, base), `frozen = already on ${base.ref}`)
     : { id: 'intention-frozen', status: 'SKIPPED', ms: 0, violations: [], note: 'no git history: freeze check needs a base commit' });
 
   const baselinePath = join(root, layer1.baseline);

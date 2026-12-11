@@ -43,13 +43,15 @@ The block above is executed literally by `catalogs/ops-and-docs/readme-commands.
 | Command | Layer | What actually runs |
 |---|---|---|
 | `npm test` | 2 + harness | `node --test`: app unit tests, INC-001 regression test, harness self-tests on fixture repos |
-| `npm run verify:layer1` | 1 | `tsc --noEmit`, import boundaries, unsafe patterns, secret scan, adaptive-CSS tokens, intention hooks + freeze, provenance headers, brownfield baseline |
+| `npm run verify:layer1` | 1 | `tsc --noEmit`, import boundaries, unsafe patterns, secret scan, adaptive-CSS tokens, intention hooks + freeze-on-merge, provenance headers, brownfield baseline |
 | `npm run verify:runtime` | 4 + 5 | boots the real server + SQLite + acquirer on free ports, replays every journey of `intention/001` and `002` plus all catalogs in Chromium, and checks every trace against `trace-span.schema.json` and the budgets |
 | `npm run reinforce` | bug loop | proves each incident's three doors (see below); `npm run reinforce:check` is the fast static subset |
 | `npm run review` | 0–5 × 4 lenses | capability preflight, deterministic cells, then LLM cells if a reviewer is configured |
 | `npm run verify` | all | the five commands above in order |
 
 Helpers: `npm run verify:traces` validates every `.logs/runs/*.jsonl` line against the span schema, and `npm run verify:budgets` re-applies the trace budgets to saved traces.
+
+**Freeze on merge.** An intention page, its ledger updates, code and tests ship in one pull request. The page stays editable on its branch, so review escalations can amend it. A page that already exists on `main` (merge-base with `origin/main` or `main`; override with `LAYER1_FREEZE_BASE`) may not be modified, renamed or deleted. Change course with a new numbered page and a superseded BDR. See [`docs/cursor-workflow.md`](docs/cursor-workflow.md) for the full developer workflow in Cursor.
 
 **Brownfield baseline.** `layer1-baseline.json` quarantines the two legacy violations in `app/public/legacy/print.css` (raw colors, physical margins). They may not grow. Touching the file lifts the quarantine, so new and touched code ratchets strictly. `npm run verify:layer1 -- --update-baseline` only ever lowers the counts.
 

@@ -1,13 +1,14 @@
 // Intention: adr/ADR-002-harness-decoupled-from-app.md | ADR-002 | Bug: INC-001 (open-jobs-per-entity budget)
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { walk, readText } from '../lib/files.ts';
 import { fixtureRepo, INTENTION_HTML } from '../lib/fixture.ts';
 import { parseIntention } from '../lib/intention.ts';
 import type { Span } from '../logger/index.ts';
-import { applyBaseline, runLayer1 } from './layer1.ts';
+import { applyBaseline, freezeBase, frozenViolations, runLayer1 } from './layer1.ts';
 import { checkBoundaries, checkCss, checkProvenance, checkSecrets, importSpecifiers } from './layer1-rules.ts';
 import { checkBudgets } from './trace-budget.ts';
 import { BASE_CONFIG } from '../lib/fixture.ts';
@@ -99,6 +100,34 @@ test('runLayer1 on a fixture repo: boundary + eval + secret fail; legacy CSS qua
   assert.deepEqual(r.failures.map((f) => f.rule).sort(), ['import-boundary', 'no-eval', 'secret']);
   assert.equal(r.quarantined.length, 1);
   assert.equal(r.checks.find((c) => c.id === 'typecheck')?.status, 'SKIPPED');
+});
+
+test('freeze on merge: pages already on main are immutable, pages new on the branch stay editable', (t) => {
+  const cfg = fixtureRepo({ 'intention/001-pay.html': INTENTION_HTML, 'intention/index.html': '<ul></ul>' });
+  const g = (...args: string[]): void => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: cfg.root, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  if (spawnSync('git', ['--version']).status !== 0) { t.skip('git not installed'); return; }
+  g('init', '-q', '-b', 'main');
+  g('add', '-A');
+  g('commit', '-q', '-m', 'merge 001');
+  g('switch', '-q', '-c', 'feature/003');
+  const base = freezeBase(cfg.root);
+  assert.equal(base?.ref, 'main');
+
+  writeFileSync(join(cfg.root, 'intention/003-bulk.md'), '# 003\n');
+  g('add', '-A');
+  g('commit', '-q', '-m', 'draft 003');
+  writeFileSync(join(cfg.root, 'intention/003-bulk.md'), '# 003 amended after review escalation\n');
+  writeFileSync(join(cfg.root, 'intention/index.html'), '<ul><li>003</li></ul>');
+  assert.deepEqual(frozenViolations(cfg.root, 'intention', base!), [], 'the PR may amend its own page and the index');
+
+  writeFileSync(join(cfg.root, 'intention/001-pay.html'), INTENTION_HTML.replace('No refunds.', 'Refunds too.'));
+  g('mv', 'intention/003-bulk.md', 'intention/003-bulk-retry.md');
+  const v = frozenViolations(cfg.root, 'intention', base!);
+  assert.deepEqual(v.map((x) => x.file), ['intention/001-pay.html']);
+  assert.match(v[0]?.message ?? '', /modified.*frozen since main/);
 });
 
 const span = (kind: Span['kind'], meta: Record<string, unknown> = {}, extra: Partial<Span> = {}, ts = 0): Span =>
