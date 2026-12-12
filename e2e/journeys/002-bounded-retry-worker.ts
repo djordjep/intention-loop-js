@@ -1,7 +1,7 @@
 // Intention: intention/002-bounded-retry-worker.md#journeys | BDR-002 | BDR-009 | ADR-001
 import assert from 'node:assert/strict';
 import type { Scenario, ScenarioContext } from '../../harness/verify/types.ts';
-import { ACQUIRER, acquirerCharges, amountFor, ANA, apiLogin, countKind, recordFailed, waitForStatus } from '../support.ts';
+import { ACQUIRER, acquirerCharges, amountFor, ANA, apiLogin, attemptOutcomes, countKind, recordFailed, waitForStatus } from '../support.ts';
 
 const PAGE = 'intention/002-bounded-retry-worker.md';
 
@@ -40,7 +40,7 @@ const scenarios: Scenario[] = [
       assert.equal(payment.last_error, 'upstream_unavailable');
       assert.equal(payment.attempts.length, 3, 'exactly 3 attempts (BDR-002)');
       assert.equal(countKind(ctx, 'retry', entity), 2);
-      assert.equal(countKind(ctx, 'job_attempt', entity), 3);
+      assert.equal(attemptOutcomes(ctx, entity).length, 3);
       assert.equal(await acquirerCharges(ctx, payment.id), 0);
     },
   },

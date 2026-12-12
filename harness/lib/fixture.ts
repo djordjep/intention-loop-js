@@ -22,7 +22,7 @@ export const BASE_CONFIG = {
     scenarios: ['catalogs/*/*.ts'],
     budgets: {
       max_sql_per_request: 8, max_request_ms: 1500, max_http_5xx: 0, max_errors: 0, max_attempts_per_job: 3,
-      max_open_jobs_per_entity: 1, max_console_errors: 0, max_long_task_ms: 250, max_overflow_nodes: 0,
+      max_holders_per_lease_epoch: 1, max_blind_retries_after_timeout: 0, max_open_jobs_per_entity: 1, max_console_errors: 0, max_long_task_ms: 250, max_overflow_nodes: 0,
       max_clipped_nodes: 0, max_overlapping_targets: 0,
     },
   },

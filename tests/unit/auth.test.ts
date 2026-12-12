@@ -1,9 +1,11 @@
-// Intention: intention/001-retry-board.html#constraints | BDR-001 | BDR-006
+// Intention: intention/001-retry-board.html#constraints | BDR-001 | BDR-013 | ADR-006
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { authenticate, bearerToken, createLoginLimiter, hashPassword, login, logout, SESSION_TTL_MS, verifyPassword } from '../../app/auth.ts';
+import { openDb } from '../../app/db.ts';
 import { EXPIRED_DEMO_SESSION } from '../../app/seed.ts';
-import { seededDb } from '../helpers.ts';
+import { seededDb, tempDir } from '../helpers.ts';
 
 test('scrypt password hashing round-trips and rejects wrong passwords', () => {
   const stored = hashPassword('correct horse');
@@ -47,7 +49,7 @@ test('bearer parsing is strict', () => {
 });
 
 test('failed-login limiter blocks after N failures within the window', () => {
-  const limiter = createLoginLimiter(2, 1000);
+  const limiter = createLoginLimiter(seededDb(), 2, 1000);
   limiter.fail('a', 0);
   assert.equal(limiter.blocked('a', 1), false);
   limiter.fail('a', 2);
@@ -57,25 +59,54 @@ test('failed-login limiter blocks after N failures within the window', () => {
   assert.equal(limiter.blocked('b', 1), false);
 });
 
-test('failed-login limiter prunes expired keys under a random-email burst', () => {
-  const limiter = createLoginLimiter(5, 1000, 100);
+test('fail() starts a fresh window after expiry and blocks again after 5 new failures', () => {
+  const db = seededDb();
+  const windowMs = 1000;
+  const limiter = createLoginLimiter(db, 5, windowMs);
+  const t0 = 10_000;
+  for (let i = 0; i < 5; i++) limiter.fail('late@x.test', t0);
+  assert.equal(limiter.blocked('late@x.test', t0 + 1), true);
+  for (let i = 0; i < 5; i++) limiter.fail('edge@x.test', t0);
+  assert.equal(limiter.blocked('edge@x.test', t0 + windowMs), false, 'reset_at == now is already expired');
+  assert.equal(limiter.size(t0 + windowMs), 0, 'expired rows are excluded before the next fail()');
+  limiter.fail('edge@x.test', t0 + windowMs);
+  const boundary = db.prepare('SELECT count FROM login_failures WHERE email = ?').get<{ count: number }>('edge@x.test');
+  assert.equal(boundary?.count, 1, 'a failure exactly at reset_at starts a fresh window');
+  const after = t0 + windowMs + 1;
+  assert.equal(limiter.blocked('late@x.test', after), false, 'the old window has expired');
+  limiter.fail('late@x.test', after);
+  const row = db.prepare('SELECT count, reset_at FROM login_failures WHERE email = ?').get<{ count: number; reset_at: number }>('late@x.test');
+  assert.equal(row?.count, 1, 'the first failure of the new window resets the count');
+  assert.equal(row?.reset_at, after + windowMs);
+  for (let i = 0; i < 3; i++) limiter.fail('late@x.test', after + 1 + i);
+  assert.equal(limiter.blocked('late@x.test', after + 10), false);
+  limiter.fail('late@x.test', after + 10);
+  assert.equal(limiter.blocked('late@x.test', after + 11), true, 'five new failures block again');
+});
+
+test('BDR-013: two limiters on one database (two app processes) share the failure count', () => {
+  const path = join(tempDir('limiter'), 'shared.db');
+  const a = createLoginLimiter(openDb(path), 5, 60_000);
+  const b = createLoginLimiter(openDb(path), 5, 60_000);
+  for (let i = 0; i < 5; i++) (i % 2 ? b : a).fail('split@x.test', 1000 + i);
+  assert.equal(a.blocked('split@x.test', 2000), true, 'instance A sees failures counted by B');
+  assert.equal(b.blocked('split@x.test', 2000), true, 'instance B sees failures counted by A');
+  b.reset('split@x.test');
+  assert.equal(a.blocked('split@x.test', 2001), false, 'a successful sign-in on B clears A');
+});
+
+test('failed-login limiter keeps only live keys under a random-email burst', () => {
+  const limiter = createLoginLimiter(seededDb(), 5, 1000);
   for (let i = 0; i < 100; i++) limiter.fail(`burst-${i}@x.test`, 0);
-  limiter.fail('live@x.test', 500);
-  for (let i = 0; i < 4; i++) limiter.fail('live@x.test', 500);
-  assert.equal(limiter.size(), 101, 'nothing has expired yet, nothing is pruned');
-  // 5,000 distinct emails, one every 10 ms: at most ~100 are inside any 1 s window.
-  for (let i = 0; i < 5000; i++) limiter.fail(`late-${i}@x.test`, 1200 + i * 10);
-  assert.ok(limiter.size() <= 201, `map stays bounded by live keys (${limiter.size()})`);
+  for (let i = 0; i < 5; i++) limiter.fail('live@x.test', 500);
+  assert.equal(limiter.size(500), 101, 'nothing has expired yet, nothing is pruned');
+  // 2,000 distinct emails, one every 10 ms: at most ~100 are inside any 1 s window.
+  for (let i = 0; i < 2000; i++) limiter.fail(`late-${i}@x.test`, 1200 + i * 10);
+  const end = 1200 + 1999 * 10;
+  assert.ok(limiter.size(end) <= 101, `table stays bounded by live keys (${limiter.size(end)})`);
   assert.equal(limiter.blocked('live@x.test', 1600), false, 'expired window');
-  const t = 1200 + 5000 * 10;
+  const t = 1200 + 2000 * 10;
   for (let i = 0; i < 5; i++) limiter.fail('hot@x.test', t);
   for (let i = 0; i < 300; i++) limiter.fail(`after-${i}@x.test`, t + 1);
   assert.equal(limiter.blocked('hot@x.test', t + 2), true, 'live entries survive pruning');
-});
-
-test('failed-login limiter does not rescan the whole map on every failure in a same-window burst', () => {
-  const limiter = createLoginLimiter(5, 60_000, 100);
-  for (let i = 0; i < 5000; i++) limiter.fail(`live-${i}@x.test`, 0);
-  assert.equal(limiter.size(), 5000, 'nothing is expired, nothing is pruned');
-  assert.ok(limiter.scans() <= 10, `full scans stay logarithmic, got ${limiter.scans()}`);
 });

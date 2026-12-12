@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BDR, fixtureRepo, INTENTION_HTML } from '../lib/fixture.ts';
-import { reinforce } from './index.ts';
+import { isolation, reinforce } from './index.ts';
 
 const span = (kind: string, entity: string, ms: number, extra: Record<string, unknown> = {}): string => JSON.stringify({
   correlation_id: 'inc_fixture', ts: new Date(1_700_000_000_000 + ms).toISOString(), source: 'worker', kind, name: `${kind} ${entity}`, meta: { entity, ...extra },
@@ -68,4 +68,13 @@ test('doors 1 and 3 need provenance headers and a catalog under misuse/ or owasp
   assert.deepEqual(d1?.checks.filter((c) => !c.ok).map((c) => c.name), ['provenance header', 'fails on pre-fix code']);
   assert.equal(d3?.verdict, 'OPEN');
   assert.ok(d3?.checks.some((c) => c.name.includes('misuse/ or owasp/') && !c.ok));
+});
+
+test('BDR-014: door 1 replays its own regression file alone, never a suite glob or a sibling test', () => {
+  const file = 'tests/regression/inc-009.test.ts';
+  assert.equal(isolation({ file, command: [process.execPath, '--test', file] }).ok, true);
+  assert.equal(isolation({ file, command: [process.execPath, '--test', 'tests/**/*.test.ts'] }).ok, false, 'suite glob');
+  assert.equal(isolation({ file, command: [process.execPath, '--test', file, 'tests/unit/x.test.ts'] }).ok, false, 'sibling file');
+  assert.equal(isolation({ file, command: ['npm', 'test'] }).ok, false, 'whole suite via npm');
+  assert.equal(isolation({ file, command: [process.execPath, file] }).ok, false, 'not under the test runner');
 });

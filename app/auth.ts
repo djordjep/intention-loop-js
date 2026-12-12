@@ -1,4 +1,4 @@
-// Intention: intention/001-retry-board.html#constraints | BDR-001 | BDR-006
+// Intention: intention/001-retry-board.html#constraints | BDR-001 | BDR-013 | ADR-006
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { Db } from './db.ts';
 
@@ -26,9 +26,12 @@ export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
+const DUMMY_HASH = hashPassword('dummy-login-guard', '00'.repeat(16));
+
 export function login(db: Db, email: string, password: string, now: number): { token: string; expiresAt: number } | null {
   const user = db.prepare('SELECT id, password_hash FROM users WHERE email = ?').get<{ id: number; password_hash: string }>(email);
-  if (!user || !verifyPassword(password, user.password_hash)) return null;
+  if (!user) { verifyPassword(password, DUMMY_HASH); return null; }
+  if (!verifyPassword(password, user.password_hash)) return null;
   const token = randomBytes(32).toString('base64url');
   const expiresAt = now + SESSION_TTL_MS;
   db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(hashToken(token), user.id, expiresAt);
@@ -57,30 +60,31 @@ export function authenticate(db: Db, token: string | null, now: number): Princip
 }
 
 /**
- * Fixed-window limiter on failed logins per key (BDR-006). Expired keys are pruned once the map passes a
- * threshold that starts at pruneAt and doubles past whatever survived, so a burst of live keys costs O(n) total.
+ * Fixed-window limiter on failed logins per key, shared by every process on the database (BDR-013, ADR-006).
+ * Expired rows are pruned before each failure is recorded and excluded by blocked() and size().
+ * A failure after the window (`now >= reset_at`) starts a new window at count 1; it does not keep the old count.
  */
-export function createLoginLimiter(maxFailures: number, windowMs: number, pruneAt = 1024) {
-  const failures = new Map<string, { count: number; resetAt: number }>();
-  let threshold = pruneAt;
-  let scans = 0;
+export function createLoginLimiter(db: Db, maxFailures: number, windowMs: number) {
   return {
     blocked(key: string, now: number): boolean {
-      const entry = failures.get(key);
-      return !!entry && entry.resetAt > now && entry.count >= maxFailures;
+      const row = db.prepare('SELECT count FROM login_failures WHERE email = ? AND reset_at > ?').get<{ count: number }>(key, now);
+      return !!row && row.count >= maxFailures;
     },
     fail(key: string, now: number): void {
-      if (failures.size >= threshold) {
-        scans++;
-        for (const [k, e] of failures) if (e.resetAt <= now) failures.delete(k);
-        threshold = Math.max(pruneAt, failures.size * 2);
-      }
-      const entry = failures.get(key);
-      if (!entry || entry.resetAt <= now) failures.set(key, { count: 1, resetAt: now + windowMs });
-      else entry.count++;
+      const resetAt = now + windowMs;
+      db.transaction(() => {
+        db.prepare('DELETE FROM login_failures WHERE reset_at <= ?').run(now);
+        db.prepare(
+          `INSERT INTO login_failures (email, count, reset_at) VALUES (?, 1, ?)
+           ON CONFLICT (email) DO UPDATE SET
+             count = CASE WHEN login_failures.reset_at <= ? THEN 1 ELSE login_failures.count + 1 END,
+             reset_at = CASE WHEN login_failures.reset_at <= ? THEN ? ELSE login_failures.reset_at END`,
+        ).run(key, resetAt, now, now, resetAt);
+      });
     },
-    reset(key: string): void { failures.delete(key); },
-    size(): number { return failures.size; },
-    scans(): number { return scans; },
+    reset(key: string): void { db.prepare('DELETE FROM login_failures WHERE email = ?').run(key); },
+    size(now = Date.now()): number {
+      return Number(db.prepare('SELECT COUNT(*) AS n FROM login_failures WHERE reset_at > ?').get<{ n: number }>(now)?.n ?? 0);
+    },
   };
 }

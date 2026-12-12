@@ -7,17 +7,53 @@
   "required": ["commit_sha", "default_reviewer_model", "preflight", "cells", "summary_status"],
   "properties": {
     "commit_sha": { "type": "string" },
+    "review_run_id": {
+      "type": ["string", "null"],
+      "description": "Optional identifier for this layered review execution, used to join cell reports and verdicts."
+    },
+    "runtime_run_id": {
+      "type": ["string", "null"],
+      "description": "Optional run_id from trace-span.schema.json linking this review verdict to the exact runtime trace evidence it evaluated."
+    },
+    "diff_fingerprint": {
+      "type": ["string", "null"],
+      "description": "Optional hash of the reviewed merge-base diff + working tree so uncommitted iterations distinguish cleanly."
+    },
     "intention_page": {
       "type": ["string", "null"],
       "description": "Path to PR-frozen intention page (HTML or Markdown, e.g. intention/014-checkout.html or .md; null for routine ticket/defect)."
     },
     "generator_model": {
       "type": ["string", "null"],
-      "description": "Optional identifier of the model that authored the diff, used to enforce generator != reviewer separation."
+      "description": "Optional generator vendor/family (e.g. 'anthropic', 'claude', 'anthropic,openai' when a coding agent routes sub-models internally) or exact model identifier that authored the diff, used to enforce generator != reviewer separation."
     },
     "default_reviewer_model": {
       "type": "string",
       "description": "Default independent model identifier used when a cell does not specify a specialized model."
+    },
+    "model_selection": {
+      "type": "object",
+      "description": "Optional record of how reviewer models were assigned (dynamic 1-call 3-tier selection from live GET /models vs explicit pinned identifiers).",
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["auto", "pinned", "mixed"] },
+        "selector_model": { "type": ["string", "null"] },
+        "cached": { "type": "boolean" },
+        "tiers": {
+          "type": "object",
+          "properties": {
+            "leaf_fast": { "type": "string" },
+            "general": { "type": "string" },
+            "security_deep": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "usage": {
+      "$ref": "#/$defs/usage",
+      "description": "Optional aggregated token, cost, and wall-clock latency totals for this review invocation (including uncached selector call)."
     },
     "preflight": {
       "type": "object",
@@ -59,6 +95,9 @@
             "type": "string",
             "enum": ["PASS", "FAIL", "ESCALATE", "UNVERIFIED"]
           },
+          "usage": {
+            "$ref": "#/$defs/usage"
+          },
           "findings": {
             "type": "array",
             "items": {
@@ -84,6 +123,26 @@
     "summary_status": {
       "type": "string",
       "enum": ["PASS", "FAIL", "ESCALATE_HUMAN", "PARTIAL_UNVERIFIED"]
+    }
+  },
+  "$defs": {
+    "usage": {
+      "type": "object",
+      "description": "Minimal token, spend, and latency telemetry for a cell or run. Output throughput (tok/s) is completion_tokens / (latency_ms / 1000).",
+      "required": ["prompt_tokens", "completion_tokens", "latency_ms"],
+      "properties": {
+        "prompt_tokens": { "type": "integer", "minimum": 0 },
+        "cached_tokens": { "type": "integer", "minimum": 0 },
+        "completion_tokens": { "type": "integer", "minimum": 0 },
+        "reasoning_tokens": { "type": "integer", "minimum": 0 },
+        "cost_usd": { "type": ["number", "null"], "minimum": 0 },
+        "latency_ms": { "type": "number", "minimum": 0 },
+        "resumed": {
+          "type": "boolean",
+          "description": "True when restored from a same-diff partial-run checkpoint (0 new tokens billed in this invocation)."
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

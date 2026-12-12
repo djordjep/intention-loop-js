@@ -20,6 +20,7 @@
     },
     "kind": {
       "type": "string",
+      "description": "Closed domain-agnostic span classification. Encode domain events via name + meta (e.g. kind='warning' with name='job.lease_lost', or source='external' + kind='request_out' for upstream reconciliation lookups).",
       "enum": [
         "request_in",
         "request_out",
@@ -47,7 +48,57 @@
     },
     "intention_ref": {
       "type": "string",
-      "description": "Optional pointer such as intention/014-checkout-retry.html#J1 or misuse/double-submit."
+      "description": "Optional pointer such as intention/014-checkout-retry.html#J1 or misuse/double-submit, persisted across async job boundaries."
+    },
+    "run": {
+      "type": "object",
+      "description": "Optional causal run signature linking spans across multi-process HTTP, worker, and DB boundaries to one execution run and Git commit.",
+      "required": ["run_id", "commit", "process"],
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Execution-scoped run identifier shared across processes participating in the verification or production run."
+        },
+        "commit": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Git commit SHA (or dirty tree fingerprint) running the process."
+        },
+        "process": {
+          "type": "object",
+          "required": ["role", "instance_id"],
+          "properties": {
+            "role": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Process role such as 'http', 'worker', 'app', or 'runner'."
+            },
+            "instance_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Stable instance identifier distinguishing replicas in multi-worker runs (e.g. 'app-a', 'worker-2')."
+            },
+            "pid": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "job": {
+          "type": "object",
+          "description": "Optional durable job execution coordinates when the span occurs inside a leased background job.",
+          "required": ["id"],
+          "properties": {
+            "id": { "type": ["integer", "string"] },
+            "attempt": { "type": "integer", "minimum": 0 },
+            "lease_epoch": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     },
     "meta": {
       "type": "object",

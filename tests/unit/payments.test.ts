@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createPayment, getPayment, listPayments, requestRetry } from '../../app/payments.ts';
+import { withCorrelation } from '../../app/trace.ts';
 import { seededDb } from '../helpers.ts';
 
 test('lists are tenant-scoped and carry aggregated attempt counts', () => {
@@ -51,4 +52,34 @@ test('schema refuses a second open job for the same payment (defence in depth)',
   const insert = "INSERT INTO jobs (payment_id, state, attempts, run_at, correlation_id, created_at) VALUES (?, 'pending', 0, 0, 'x', 0)";
   db.prepare(insert).run(payment.id);
   assert.throws(() => db.prepare(insert).run(payment.id), /UNIQUE constraint failed/);
+});
+
+test('requestRetry clears last_error and keeps prior attempts rows', () => {
+  const db = seededDb();
+  const { payment } = createPayment(db, 'acme', { customer: 'History Oy', amount_cents: 710, currency: 'EUR' }, null, 1);
+  const first = requestRetry(db, 'acme', payment.id, 'c1', null, 2);
+  assert.equal(first.kind, 'queued');
+  const jobId = db.prepare('SELECT id FROM jobs WHERE payment_id = ?').get<{ id: number }>(payment.id)?.id;
+  assert.ok(jobId);
+  db.prepare("UPDATE jobs SET state = 'done' WHERE payment_id = ?").run(payment.id);
+  db.prepare("UPDATE payments SET status = 'failed', last_error = 'card_declined' WHERE id = ?").run(payment.id);
+  db.prepare(
+    "INSERT INTO attempts (payment_id, job_id, attempt, outcome, http_status, duration_ms, created_at) VALUES (?, ?, 1, 'declined', 402, 12, 3)",
+  ).run(payment.id, jobId);
+  const second = requestRetry(db, 'acme', payment.id, 'c2', null, 4);
+  assert.equal(second.kind, 'queued');
+  if (second.kind === 'queued') assert.equal(second.payment.last_error, null, 'last_error is only the current status reason');
+  assert.deepEqual(
+    db.prepare('SELECT outcome, http_status FROM attempts WHERE payment_id = ? ORDER BY id').all(payment.id).map((row) => ({ ...row })),
+    [{ outcome: 'declined', http_status: 402 }],
+  );
+});
+
+test('ADR-005: the job row keeps the enqueuing trace context (correlation, intention_ref, run_id)', () => {
+  const db = seededDb();
+  const { payment } = createPayment(db, 'acme', { customer: 'Context AB', amount_cents: 700, currency: 'EUR' }, null, 1);
+  withCorrelation({ correlationId: 'ctx_cid', source: 'http', intentionRef: 'intention/003-x.md#j7', runId: 'run_7' }, () =>
+    requestRetry(db, 'acme', payment.id, 'ctx_cid', null, 2));
+  const job = db.prepare('SELECT correlation_id, intention_ref, run_id FROM jobs WHERE payment_id = ?').get(payment.id);
+  assert.deepEqual({ ...job }, { correlation_id: 'ctx_cid', intention_ref: 'intention/003-x.md#j7', run_id: 'run_7' });
 });

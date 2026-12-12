@@ -13,10 +13,10 @@ import { loadConfig, outPath, type Budgets, type HarnessConfig } from '../lib/co
 import { glob, readJsonl } from '../lib/files.ts';
 import { loadIntentions, type Journey } from '../lib/intention.ts';
 import { validator, TRACE_SPAN_SCHEMA } from '../lib/schema.ts';
-import { configureTrace, writeSpan, type Span } from '../logger/index.ts';
+import { commitOf, configureTrace, writeSpan, type Span } from '../logger/index.ts';
 import { attachCdp, cdpMetrics, LONG_TASK_INIT, measureGeometry, openBrowser, type BrowserHandle } from './browser.ts';
 import { checkBudgets, checkNoSecrets, statusCounts, type BudgetViolation } from './trace-budget.ts';
-import type { ApiOptions, Scenario, ScenarioContext } from './types.ts';
+import type { ApiOptions, InstanceControl, Scenario, ScenarioContext } from './types.ts';
 
 export interface LoadedScenario extends Scenario { file: string; catalog: string | null }
 export interface ScenarioResult {
@@ -59,54 +59,160 @@ export function journeyCoverage(journeys: Journey[], scenarios: LoadedScenario[]
   }));
 }
 
-interface Runtime { baseUrl: string; vars: Record<string, string>; stop(): Promise<void>; mode: 'booted' | 'external' }
+interface Runtime {
+  baseUrl: string; vars: Record<string, string>; mode: 'booted' | 'external';
+  instances: InstanceControl[];
+  /** Resume paused and restart dead instances so the next scenario sees the full fleet. */
+  restore(): Promise<void>;
+  stop(): Promise<void>;
+}
 
-async function bootRuntime(cfg: HarnessConfig, logFile: string): Promise<Runtime> {
+/** {port} is per instance; {port2} and {tmp} (hence one database) are shared by services and instances. */
+export function fillSlots(s: string, slots: Record<string, string>): string {
+  return s.replace(/\{port2?\}|\{tmp\}/g, (k) => slots[k] ?? k);
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+async function waitHealthy(url: string, child: ChildProcess, label: string, logFile: string): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  for (;;) {
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`${label} exited during boot (${child.exitCode ?? child.signalCode}); see ${logFile}`);
+    try { if ((await fetch(url, { headers: { 'x-correlation-id': `runtime_boot_${slug(label)}` } })).ok) return; } catch { /* not up yet */ }
+    if (Date.now() > deadline) { child.kill('SIGKILL'); throw new Error(`${label} health check timed out; see ${logFile}`); }
+    await sleep(50);
+  }
+}
+
+class ManagedProcess {
+  child: ChildProcess | null = null;
+  paused = false;
+  private exited: Promise<void> = Promise.resolve();
+  readonly label: string;
+  readonly logFile: string;
+  readonly baseUrl: string;
+  private readonly argv: string[];
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly cwd: string;
+  private readonly health: string;
+  constructor(label: string, argv: string[], env: NodeJS.ProcessEnv, cwd: string, health: string, logFile: string, baseUrl = '') {
+    this.label = label; this.argv = argv; this.env = env; this.cwd = cwd; this.health = health; this.logFile = logFile; this.baseUrl = baseUrl;
+  }
+
+  get running(): boolean { return !!this.child && this.child.exitCode === null && this.child.signalCode === null; }
+
+  async start(): Promise<void> {
+    if (this.running) return;
+    const log = createWriteStream(this.logFile, { flags: 'a' });
+    const child = spawn(this.argv[0] as string, this.argv.slice(1), { cwd: this.cwd, env: this.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout?.pipe(log);
+    child.stderr?.pipe(log);
+    this.exited = new Promise<void>((r) => child.once('exit', () => r()));
+    this.child = child;
+    this.paused = false;
+    await waitHealthy(this.health, child, this.label, this.logFile);
+  }
+
+  signal(sig: NodeJS.Signals): void {
+    if (!this.running) throw new Error(`${this.label} is not running`);
+    this.child?.kill(sig);
+  }
+
+  async waitExit(ms: number): Promise<boolean> {
+    if (!this.child) return true;
+    await Promise.race([this.exited, sleep(ms)]);
+    return !this.running;
+  }
+
+  async shutdown(): Promise<void> {
+    if (!this.running) return;
+    if (this.paused) this.child?.kill('SIGCONT');
+    this.child?.kill('SIGTERM');
+    if (!(await this.waitExit(5000))) { this.child?.kill('SIGKILL'); await this.waitExit(2000); }
+  }
+}
+
+async function bootRuntime(cfg: HarnessConfig, logDir: string, runId: string, commit: string): Promise<Runtime> {
   const external = process.env.RUNTIME_BASE_URL;
   if (external || !cfg.runtime.start) {
     if (!external) throw new Error('runtime.start is null and RUNTIME_BASE_URL is not set');
     const vars: Record<string, string> = { ...cfg.runtime.vars };
     for (const [k, v] of Object.entries(process.env)) if (k.startsWith('RUNTIME_VAR_') && v) vars[k.slice(12)] = v;
-    return { baseUrl: external.replace(/\/$/, ''), vars, mode: 'external', stop: async () => {} };
+    const baseUrl = external.replace(/\/$/, '');
+    const unmanaged = (): Promise<void> => Promise.reject(new Error('instance control needs a booted runtime (RUNTIME_BASE_URL is external)'));
+    const only: InstanceControl = {
+      id: 'external', baseUrl, running: () => true,
+      pause: unmanaged, resume: unmanaged, kill: unmanaged, stop: unmanaged, start: unmanaged,
+    };
+    return { baseUrl, vars, mode: 'external', instances: [only], restore: async () => {}, stop: async () => {} };
   }
-  const slots: Record<string, string> = {
-    '{port}': String(await freePort()),
+  mkdirSync(logDir, { recursive: true });
+  const shared: Record<string, string> = {
     '{port2}': String(await freePort()),
     '{tmp}': mkdtempSync(join(tmpdir(), 'intention-loop-runtime-')),
   };
-  const fill = (s: string): string => s.replace(/\{port2?\}|\{tmp\}/g, (k) => slots[k] as string);
-  const env: NodeJS.ProcessEnv = { ...process.env, TRACE_DIR: join(cfg.root, cfg.traceDir) };
-  for (const [k, v] of Object.entries(cfg.runtime.env)) env[k] = fill(v);
-  const vars = Object.fromEntries(Object.entries(cfg.runtime.vars).map(([k, v]) => [k, fill(v)]));
-  const baseUrl = fill(cfg.runtime.baseUrl);
-
-  mkdirSync(join(logFile, '..'), { recursive: true });
-  const log = createWriteStream(logFile);
-  const start = cfg.runtime.start;
-  const child: ChildProcess = spawn(start[0] as string, start.slice(1), { cwd: cfg.root, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  child.stdout?.pipe(log);
-  child.stderr?.pipe(log);
-  const exited = new Promise<void>((r) => child.once('exit', () => r()));
-
-  const deadline = Date.now() + 20_000;
-  for (;;) {
-    if (child.exitCode !== null) throw new Error(`runtime exited during boot (code ${child.exitCode}); see ${logFile}`);
-    try { if ((await fetch(baseUrl + cfg.runtime.health, { headers: { 'x-correlation-id': `runtime_boot_${slots['{port}']}` } })).ok) break; } catch { /* not up yet */ }
-    if (Date.now() > deadline) { child.kill('SIGKILL'); throw new Error(`runtime health check timed out; see ${logFile}`); }
-    await new Promise((r) => setTimeout(r, 100));
+  const baseEnv: NodeJS.ProcessEnv = { ...process.env, TRACE_DIR: join(cfg.root, cfg.traceDir), RUN_ID: runId, APP_COMMIT: commit };
+  const services: ManagedProcess[] = [];
+  const instances: ManagedProcess[] = [];
+  const shutdownAll = async (): Promise<void> => {
+    await Promise.all(instances.map((p) => p.shutdown()));
+    await Promise.all(services.map((p) => p.shutdown()));
+  };
+  try {
+    for (const svc of cfg.runtime.services ?? []) {
+      const env: NodeJS.ProcessEnv = { ...baseEnv };
+      for (const [k, v] of Object.entries(svc.env ?? {})) env[k] = fillSlots(v, shared);
+      const p = new ManagedProcess(svc.name, svc.start.map((a) => fillSlots(a, shared)), env, cfg.root, fillSlots(svc.health, shared), join(logDir, `runtime-${slug(svc.name)}.log`));
+      services.push(p);
+      await p.start();
+    }
+    const n = Math.max(1, cfg.runtime.instances ?? 1);
+    for (let i = 0; i < n; i++) {
+      // Booted one after another: concurrent first boots would race on migrations and seeding.
+      const slots = { ...shared, '{port}': String(await freePort()) };
+      const id = `app-${String.fromCharCode(97 + i)}`;
+      const env: NodeJS.ProcessEnv = { ...baseEnv, INSTANCE_ID: id };
+      for (const [k, v] of Object.entries(cfg.runtime.env)) env[k] = fillSlots(v, slots);
+      const baseUrl = fillSlots(cfg.runtime.baseUrl, slots);
+      const p = new ManagedProcess(id, cfg.runtime.start, env, cfg.root, baseUrl + cfg.runtime.health, join(logDir, `runtime-${id}.log`), baseUrl);
+      instances.push(p);
+      await p.start();
+    }
+  } catch (err) {
+    await shutdownAll();
+    throw err;
   }
+
+  const controls: InstanceControl[] = instances.map((p) => {
+    return {
+      id: p.label, baseUrl: p.baseUrl,
+      running: () => p.running && !p.paused,
+      pause: async () => { p.signal('SIGSTOP'); p.paused = true; },
+      resume: async () => { p.signal('SIGCONT'); p.paused = false; },
+      kill: async () => { if (p.paused) p.signal('SIGCONT'); p.signal('SIGKILL'); await p.waitExit(5000); },
+      stop: async () => {
+        if (p.paused) { p.signal('SIGCONT'); p.paused = false; }
+        p.signal('SIGTERM');
+        if (!(await p.waitExit(15_000))) throw new Error(`${p.label} did not exit within 15s of SIGTERM`);
+      },
+      start: () => p.start(),
+    };
+  });
+  const vars = Object.fromEntries(Object.entries(cfg.runtime.vars).map(([k, v]) => [k, fillSlots(v, { ...shared, '{port}': '' })]));
   return {
-    baseUrl, vars, mode: 'booted',
-    stop: async () => {
-      child.kill('SIGTERM');
-      await Promise.race([exited, new Promise((r) => setTimeout(r, 3000))]);
-      if (child.exitCode === null) child.kill('SIGKILL');
+    baseUrl: controls[0]?.baseUrl as string, vars, mode: 'booted', instances: controls,
+    restore: async () => {
+      for (const p of instances) {
+        if (p.running && p.paused) { p.signal('SIGCONT'); p.paused = false; }
+        if (!p.running) await p.start();
+      }
     },
+    stop: shutdownAll,
   };
 }
 
 async function runScenario(
-  cfg: HarnessConfig, s: LoadedScenario, rt: Runtime, browser: BrowserHandle | null, runId: string,
+  cfg: HarnessConfig, s: LoadedScenario, rt: Runtime, browser: BrowserHandle | null, runId: string, commit: string,
 ): Promise<ScenarioResult> {
   const cid = `${slug(s.id)}_${runId}`;
   const ref = s.intention_ref;
@@ -126,7 +232,7 @@ async function runScenario(
     if (!context) {
       context = await browser.browser.newContext({
         viewport: desktop,
-        extraHTTPHeaders: { 'x-correlation-id': cid, ...(ref ? { 'x-intention-ref': ref } : {}) },
+        extraHTTPHeaders: { 'x-correlation-id': cid, 'x-run-id': runId, ...(ref ? { 'x-intention-ref': ref } : {}) },
       });
       await context.addInitScript(LONG_TASK_INIT);
     }
@@ -148,15 +254,20 @@ async function runScenario(
   const ctx: ScenarioContext = {
     correlationId: cid,
     intentionRef: ref,
+    runId,
+    commit,
     baseUrl: rt.baseUrl,
+    instances: rt.instances,
     vars: rt.vars,
     repoRoot: cfg.root,
     async api(method: string, path: string, opts: ApiOptions = {}) {
-      const headers: Record<string, string> = { 'x-correlation-id': cid, ...(ref ? { 'x-intention-ref': ref } : {}) };
+      const headers: Record<string, string> = { 'x-correlation-id': cid, 'x-run-id': runId, ...(ref ? { 'x-intention-ref': ref } : {}) };
       if (opts.token) headers.authorization = `Bearer ${opts.token}`;
       if (opts.body !== undefined) headers['content-type'] = 'application/json';
       Object.assign(headers, opts.headers);
-      const res = await fetch(rt.baseUrl + path, {
+      const target = rt.instances[opts.instance ?? 0];
+      if (!target) throw new Error(`no runtime instance ${opts.instance}`);
+      const res = await fetch(target.baseUrl + path, {
         method, headers, signal: opts.signal,
         body: opts.raw ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
       });
@@ -209,6 +320,7 @@ async function runScenario(
     error = (err as Error).message.split('\n').slice(0, 6).join(' ');
   } finally {
     await context?.close().catch(() => undefined);
+    await rt.restore().catch((err: Error) => { error ??= `could not restore runtime instances: ${err.message}`; });
   }
   await new Promise((r) => setTimeout(r, 120));
 
@@ -238,14 +350,15 @@ async function runScenario(
 
 export async function runRuntime(cfg: HarnessConfig, only: string[] = []) {
   const runId = Date.now().toString(36);
-  configureTrace({ dir: join(cfg.root, cfg.traceDir), enabled: true });
+  const commit = commitOf(cfg.root);
+  configureTrace({ dir: join(cfg.root, cfg.traceDir), enabled: true, process: { role: 'runner', instanceId: 'runner' }, commit, runId });
   const journeys = loadIntentions(cfg.root, cfg.intentionDir).flatMap((i) => i.journeys);
   const scenarios = await loadScenarios(cfg);
   const coverage = journeyCoverage(journeys, scenarios);
   const selected = only.length ? scenarios.filter((s) => only.some((o) => s.id.startsWith(o))) : scenarios;
   if (!selected.length) throw new Error(`no scenarios match ${only.join(', ')}`);
 
-  const rt = await bootRuntime(cfg, outPath(cfg, 'verify', 'runtime-server.log'));
+  const rt = await bootRuntime(cfg, outPath(cfg, 'verify'), runId, commit);
   const needsBrowser = cfg.runtime.browserUi && selected.some((s) => s.browser);
   let browser: BrowserHandle | null = null;
   const results: ScenarioResult[] = [];
@@ -257,7 +370,7 @@ export async function runRuntime(cfg: HarnessConfig, only: string[] = []) {
           status: 'SKIPPED', duration_ms: 0, error: 'browserUi disabled', span_count: 0, span_kinds: {}, schema_errors: [], budget_overrides: {}, budget_violations: [], secrets_leaked: [], geometry: [], perf: [] });
         continue;
       }
-      const r = await runScenario(cfg, s, rt, browser, runId);
+      const r = await runScenario(cfg, s, rt, browser, runId, commit);
       results.push(r);
       console.log(`${r.status.padEnd(5)} ${s.id.padEnd(44)} ${String(r.duration_ms).padStart(6)}ms  spans=${r.span_count}  trace=${r.trace_file}`);
       if (r.error) console.log(`      error: ${r.error}`);
@@ -274,7 +387,8 @@ export async function runRuntime(cfg: HarnessConfig, only: string[] = []) {
   const catalogs = [...new Set(scenarios.map((s) => s.catalog).filter((c): c is string => !!c))].sort();
   const status = results.some((r) => r.status === 'FAIL') || uncovered.length ? 'FAIL' : 'PASS';
   const summary = {
-    run_id: runId, status, finished_at: new Date().toISOString(), runtime_mode: rt.mode, base_url: rt.baseUrl,
+    run_id: runId, commit, status, finished_at: new Date().toISOString(), runtime_mode: rt.mode, base_url: rt.baseUrl,
+    instances: rt.instances.map((i) => ({ id: i.id, base_url: i.baseUrl })),
     browser: browser ? { mode: browser.mode, engine: browser.engine, version: browser.version } : null,
     active_catalogs: catalogs, journeys: coverage, uncovered_journeys: uncovered, partial: only.length > 0, scenarios: results,
   };

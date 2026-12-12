@@ -1,6 +1,6 @@
-// Intention: intention/001-retry-board.html#J2 | BDR-001 | BDR-008 | ADR-003
+// Intention: intention/001-retry-board.html#J2 | BDR-001 | BDR-008 | ADR-003 | ADR-005
 import type { Db } from './db.ts';
-import { emit } from './trace.ts';
+import { currentTrace, emit } from './trace.ts';
 import type { CreatePaymentInput } from './validation.ts';
 
 export type PaymentStatus = 'failed' | 'queued' | 'retrying' | 'succeeded' | 'abandoned';
@@ -70,6 +70,9 @@ export type RetryResult =
 /**
  * Atomic state transition: only the request that flips failed|abandoned -> queued
  * enqueues a job, so concurrent clicks, tabs, or API bursts charge once (BDR-008).
+ *
+ * `payments.last_error` is only the reason for the current status, so a new retry clears it.
+ * Prior retry-attempt failures stay in the append-only attempts table (initial intake rows start at status='failed', last_error='recorded_manually' before any retry attempt).
  */
 export function requestRetry(
   db: Db, tenantId: string, id: number, correlationId: string, note: string | null, now: number,
@@ -83,10 +86,11 @@ export function requestRetry(
       const current = getPayment(db, tenantId, id);
       return current ? { kind: 'conflict', payment: current } : { kind: 'not_found' };
     }
+    const trace = currentTrace();
     const { lastInsertRowid } = db.prepare(
-      `INSERT INTO jobs (payment_id, state, attempts, run_at, correlation_id, note, created_at)
-       VALUES (?, 'pending', 0, ?, ?, ?, ?)`,
-    ).run(id, now, correlationId, note, now);
+      `INSERT INTO jobs (payment_id, state, attempts, run_at, correlation_id, intention_ref, run_id, note, created_at)
+       VALUES (?, 'pending', 0, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, now, correlationId, trace?.intentionRef ?? null, trace?.runId ?? null, note, now);
     const jobId = Number(lastInsertRowid);
     emit({ kind: 'job_enqueue', name: 'payment.retry', meta: { entity: `payment:${id}`, job_id: jobId } });
     return { kind: 'queued', payment: getPayment(db, tenantId, id) as PaymentView, jobId };

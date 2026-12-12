@@ -79,3 +79,31 @@ test('redact masks credential keys and bearer tokens at any depth; emit is a no-
 test('SQL fingerprints drop literals so identical query shapes group together', () => {
   assert.equal(fingerprint("SELECT * FROM t WHERE id = 42 AND name = 'O''Brien' -- note"), 'SELECT * FROM t WHERE id = ? AND name = ?');
 });
+
+// Runs last: process identity is process-wide once configured.
+test('ADR-005: with a process identity every span carries top-level run; x-run-id and job coordinates flow in', async () => {
+  configureTrace({ process: { role: 'app', instanceId: 'app-t' }, commit: 'abc123-dirty', runId: 'run_default' });
+  const res = await fetch(base + '/run', { headers: { 'x-correlation-id': 'run_sig_http', 'x-run-id': 'run_42', 'x-intention-ref': 'intention/003-x.md#j7' } });
+  await res.text();
+  await new Promise((r) => setTimeout(r, 30));
+  const http = readJsonl(join(dir, 'run_sig_http.jsonl')).lines as Span[];
+  assert.ok(http.length >= 3);
+  for (const s of http) {
+    assert.equal(s.run?.run_id, 'run_42', `${s.kind} ${s.name}`);
+    assert.equal(s.run?.commit, 'abc123-dirty');
+    assert.deepEqual({ role: s.run?.process.role, instance_id: s.run?.process.instance_id }, { role: 'app', instance_id: 'app-t' });
+    assert.equal(s.run?.process.pid, process.pid);
+    assert.equal(s.intention_ref, 'intention/003-x.md#j7', 'intention_ref stays the top-level field');
+    assert.equal(Object.hasOwn(s.run ?? {}, 'intention_ref'), false);
+  }
+  const job = { id: 7, attempt: 0, lease_epoch: 2 };
+  withCorrelation({ correlationId: 'run_sig_job', source: 'worker', runId: 'run_42', job }, () => {
+    emit({ kind: 'job_attempt', name: 'x', status: 'started' });
+    job.attempt = 1;
+    emit({ kind: 'warning', name: 'job.lease_lost' });
+  });
+  const jobSpans = readJsonl(join(dir, 'run_sig_job.jsonl')).lines as Span[];
+  assert.deepEqual(jobSpans.map((s) => s.run?.job), [{ id: 7, attempt: 0, lease_epoch: 2 }, { id: 7, attempt: 1, lease_epoch: 2 }]);
+  const check = validator(TRACE_SPAN_SCHEMA);
+  for (const s of [...http, ...jobSpans]) assert.deepEqual(check(s), [], JSON.stringify(s));
+});

@@ -1,4 +1,7 @@
 -- Intention: intention/001-retry-board.html | BDR-001 | ADR-001
+-- Version 0 base. openDb() applies this file, then app/migrations/001-job-leases-run-context.sql,
+-- which adds jobs.lease_owner, lease_until, lease_epoch, claims, lookups, intention_ref, run_id
+-- and creates login_failures. Those stay in the migration so doctor can see a pending upgrade.
 CREATE TABLE IF NOT EXISTS tenants (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL

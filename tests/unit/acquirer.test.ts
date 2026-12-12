@@ -1,4 +1,4 @@
-// Intention: intention/002-bounded-retry-worker.md#journeys | BDR-002 | ADR-001
+// Intention: intention/003-durable-jobs-and-run-signature.md#J3 | BDR-002 | BDR-011 | ADR-001
 import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
 import { after, before, test } from 'node:test';
@@ -59,4 +59,16 @@ test('concurrent slow retries with one idempotency key charge exactly once', asy
 test('a port clash rejects the start promise instead of crashing the process', async () => {
   const { port } = acquirer.address() as { port: number };
   await assert.rejects(startAcquirer(port), /EADDRINUSE/);
+});
+
+test('..06 records the charge before its slow answer; ..07 hangs and never charges', async () => {
+  const listed = async (ref: string) => ((await (await fetch(`${url}/charges?reference=${ref}`)).json()) as { charges: unknown[] }).charges.length;
+  const lands = charge(JSON.stringify({ reference: 'pay-06', amount_cents: 1006, currency: 'EUR' }), 'k-06');
+  const hangs = charge(JSON.stringify({ reference: 'pay-07', amount_cents: 1007, currency: 'EUR' }), 'k-07');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(await listed('pay-06'), 1, 'visible to a lookup while the caller still waits');
+  assert.equal(await listed('pay-07'), 0);
+  assert.equal((await lands).status, 200);
+  assert.equal((await hangs).status, 503);
+  assert.equal(await listed('pay-07'), 0, 'a 07 outage never lands');
 });

@@ -44,16 +44,63 @@ export function checkBudgets(spans: Span[], b: Budgets): BudgetViolation[] {
   const errors = spans.filter((s) => s.kind === 'error' && s.source !== 'browser');
   if (errors.length > b.max_errors) add('server-errors', `${errors.length} error span(s): ${errors.map((s) => s.name).join(', ')}`);
 
+  const jobKey = (s: Span): string => String(s.run?.job?.id ?? s.meta?.job_id ?? s.meta?.entity ?? '?');
   for (const s of spans.filter((x) => x.kind === 'job_attempt')) {
     if (num(s.meta?.attempt) > b.max_attempts_per_job) {
       add('attempts-per-job', `${s.meta?.entity} reached attempt ${s.meta?.attempt} (budget ${b.max_attempts_per_job})`);
     }
   }
+  // Pre-call counting: a 'started' span is written before the upstream call, so crash-interrupted attempts count too.
+  const started = new Map<string, { n: number; entity: unknown }>();
+  for (const s of spans) {
+    if (s.kind !== 'job_attempt' || s.status !== 'started') continue;
+    const e = started.get(jobKey(s)) ?? { n: 0, entity: s.meta?.entity };
+    e.n++;
+    started.set(jobKey(s), e);
+  }
+  for (const [job, { n, entity }] of started) {
+    if (n > b.max_attempts_per_job) add('attempts-per-job', `job ${job} (${entity}) started ${n} upstream attempts (budget ${b.max_attempts_per_job})`, { job_id: job, started: n });
+  }
+
+  // One lease holder per (job, epoch): attempts recorded under one epoch must come from a single process instance.
+  const holders = new Map<string, Set<string>>();
+  for (const s of spans) {
+    const job = s.run?.job;
+    const instance = s.run?.process.instance_id;
+    if (s.kind !== 'job_attempt' || !job || job.lease_epoch === undefined || !instance) continue;
+    const key = `job ${job.id} epoch ${job.lease_epoch}`;
+    holders.set(key, (holders.get(key) ?? new Set()).add(instance));
+  }
+  for (const [key, set] of holders) {
+    if (set.size > b.max_holders_per_lease_epoch) add('one-holder-per-lease-epoch', `${key} has ${set.size} holders (${[...set].join(', ')}); budget ${b.max_holders_per_lease_epoch}`, { holders: [...set] });
+  }
+
+  const ordered = [...spans].sort((x, y) => x.ts.localeCompare(y.ts));
+
+  // An unknown outcome (timeout, network, interrupted) must be followed by a lookup before the next upstream call.
+  const UNKNOWN = new Set(['timeout', 'network', 'interrupted']);
+  const unknown = new Map<string, string>();
+  const blind = new Map<string, number>();
+  for (const s of ordered) {
+    const entity = s.meta?.entity as string | undefined;
+    if (!entity) continue;
+    const lookup = s.source === 'external' && s.kind === 'request_out' && /^GET\b/.test(s.name);
+    const call = (s.source === 'external' && s.kind === 'request_out' && /^POST\b/.test(s.name)) || (s.kind === 'job_attempt' && s.status === 'started');
+    if (s.kind === 'job_attempt' && UNKNOWN.has(String(s.status))) unknown.set(entity, String(s.status));
+    else if (lookup) unknown.delete(entity);
+    else if (call && unknown.has(entity)) {
+      blind.set(entity, (blind.get(entity) ?? 0) + 1);
+      unknown.delete(entity);
+    }
+  }
+  for (const [entity, n] of blind) {
+    if (n > b.max_blind_retries_after_timeout) add('no-blind-retry-after-timeout', `${entity} called upstream again ${n} time(s) after an unknown outcome without a lookup first (budget ${b.max_blind_retries_after_timeout})`, { entity });
+  }
 
   // INC-001: at most N open (enqueued, not yet final) jobs per entity at any point in the trace.
   const open = new Map<string, number>();
   const reported = new Set<string>();
-  for (const s of [...spans].sort((x, y) => x.ts.localeCompare(y.ts))) {
+  for (const s of ordered) {
     const entity = s.meta?.entity as string | undefined;
     if (!entity) continue;
     if (s.kind === 'job_enqueue') open.set(entity, (open.get(entity) ?? 0) + 1);

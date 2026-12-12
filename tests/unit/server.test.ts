@@ -1,8 +1,10 @@
 // Intention: intention/001-retry-board.html#constraints | BDR-001 | ADR-002
 import assert from 'node:assert/strict';
-import { request } from 'node:http';
+import { IncomingMessage, request, ServerResponse } from 'node:http';
+import { Socket } from 'node:net';
 import { after, before, test } from 'node:test';
 import type { Db } from '../../app/db.ts';
+import { createApp } from '../../app/server.ts';
 import { loginToken, seededDb, startApp } from '../helpers.ts';
 
 let db: Db;
@@ -38,6 +40,32 @@ test('malformed percent-encoding in a static path is a 404, not a 500', async ()
     assert.equal(res.status, 404, path);
     assert.equal((await res.json() as { error: string }).error, 'not_found', path);
   }
+});
+
+test('a failure after headers were sent destroys an open response', async () => {
+  const local = seededDb();
+  const handler = createApp({ db: local });
+  const req = new IncomingMessage(new Socket());
+  req.method = 'GET';
+  req.url = '/api/missing';
+  req.headers = {};
+  const open = new ServerResponse(req);
+  const destroyed: unknown[] = [];
+  open.destroy = ((err?: Error) => { destroyed.push(err); return open; }) as ServerResponse['destroy'];
+  Object.defineProperty(open, 'headersSent', { get: () => true });
+  Object.defineProperty(open, 'writableEnded', { get: () => false });
+  await handler(req, open);
+  assert.equal(destroyed.length, 1);
+  assert.ok(destroyed[0] instanceof Error);
+
+  const ended = new ServerResponse(req);
+  let endedDestroyed = false;
+  ended.destroy = (() => { endedDestroyed = true; return ended; }) as ServerResponse['destroy'];
+  Object.defineProperty(ended, 'headersSent', { get: () => true });
+  Object.defineProperty(ended, 'writableEnded', { get: () => true });
+  await handler(req, ended);
+  assert.equal(endedDestroyed, false);
+  local.raw.close();
 });
 
 test('correlation ID is echoed when safe and replaced when hostile', async () => {

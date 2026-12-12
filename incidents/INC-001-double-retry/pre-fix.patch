@@ -2,13 +2,16 @@ diff --git a/app/payments.ts b/app/payments.ts
 index 0cf4331..c50daca 100644
 --- a/app/payments.ts
 +++ b/app/payments.ts
-@@ -66,22 +66,19 @@ export type RetryResult =
+@@ -67,25 +67,19 @@ export type RetryResult =
    | { kind: 'conflict'; payment: PaymentView }
    | { kind: 'not_found' };
- 
+
 -/**
 - * Atomic state transition: only the request that flips failed|abandoned -> queued
 - * enqueues a job, so concurrent clicks, tabs, or API bursts charge once (BDR-008).
+- *
+- * `payments.last_error` is only the reason for the current status, so a new retry clears it.
+- * Prior retry-attempt failures stay in the append-only attempts table (initial intake rows start at status='failed', last_error='recorded_manually' before any retry attempt).
 - */
 +export function isRetryable(status: PaymentStatus): boolean {
 +  return status === 'failed' || status === 'abandoned';
@@ -29,9 +32,9 @@ index 0cf4331..c50daca 100644
 -      const current = getPayment(db, tenantId, id);
 -      return current ? { kind: 'conflict', payment: current } : { kind: 'not_found' };
 -    }
+     const trace = currentTrace();
      const { lastInsertRowid } = db.prepare(
-       `INSERT INTO jobs (payment_id, state, attempts, run_at, correlation_id, note, created_at)
-        VALUES (?, 'pending', 0, ?, ?, ?, ?)`,
+       `INSERT INTO jobs (payment_id, state, attempts, run_at, correlation_id, intention_ref, run_id, note, created_at)
 diff --git a/app/schema.sql b/app/schema.sql
 index 2ded13b..2668381 100644
 --- a/app/schema.sql

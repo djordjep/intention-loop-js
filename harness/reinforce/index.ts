@@ -60,6 +60,20 @@ function provenance(cfg: HarnessConfig, file: string, inc: Incident): Check {
   return { name: 'provenance header', ok, detail: ok ? head.split('\n')[0] ?? '' : `${file} needs "// Intention: ${inc.intention_ref} | BDR-NNN | Bug: ${inc.id}" on line 1` };
 }
 
+/**
+ * Door 1 must replay its own regression file alone (BDR-014): a suite glob or a second test file lets
+ * ordering side effects or a sibling failure stand in for the regression test going red on pre-fix code.
+ */
+export function isolation(t: { file: string; command: string[] }): Check {
+  const testArgs = t.command.filter((a) => /\.test\.[cm]?[jt]s$/.test(a) || /[*?]/.test(a));
+  const ok = t.command.includes('--test') && testArgs.length === 1 && testArgs[0] === t.file;
+  return {
+    name: 'replays its regression file in isolation',
+    ok,
+    detail: ok ? t.command.slice(1).join(' ') : `command must run exactly ${t.file} with --test (found: ${testArgs.join(', ') || 'no test file'})`,
+  };
+}
+
 function evidence(cfg: HarnessConfig, dir: string, inc: Incident): { checks: Check[]; spans: Span[] } {
   const checks: Check[] = [];
   const tracePath = join(dir, inc.trace);
@@ -145,7 +159,7 @@ export async function reinforce(cfg: HarnessConfig, incidentDir: string, full: b
   const c = inc.doors.catalog;
   const canReplay = full && !!inc.pre_fix_patch && existsSync(join(dir, inc.pre_fix_patch));
 
-  const d1: Check[] = t ? [provenance(cfg, t.file, inc)] : [{ name: 'regression test declared', ok: false, detail: 'doors.regression_test is null' }];
+  const d1: Check[] = t ? [provenance(cfg, t.file, inc), isolation(t)] : [{ name: 'regression test declared', ok: false, detail: 'doors.regression_test is null' }];
   const d2 = gateDoor(cfg, inc, spans);
   const d3: Check[] = c ? [provenance(cfg, c.file, inc)] : [{ name: 'catalog scenario declared', ok: false, detail: 'doors.catalog is null' }];
   if (c) {
@@ -181,7 +195,7 @@ export async function reinforce(cfg: HarnessConfig, incidentDir: string, full: b
           if (t) {
             const pre = await run(t.command, { cwd: scratch, timeoutMs: 120_000 });
             const firstFail = (pre.stdout + pre.stderr).split('\n').find((l) => /^not ok|AssertionError|Expected/.test(l.trim()))?.trim() ?? '';
-            d1.push({ name: 'fails on pre-fix code', ok: pre.code !== 0, detail: `exit ${pre.code}${firstFail ? ` — ${firstFail.slice(0, 160)}` : ''}` });
+            d1.push({ name: 'fails on pre-fix code (alone)', ok: pre.code !== 0, detail: `exit ${pre.code}${firstFail ? ` — ${firstFail.slice(0, 160)}` : ''}` });
           }
           if (c) {
             const pre = await runCatalog(scratch, c.scenario);

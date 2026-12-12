@@ -8,6 +8,8 @@ export interface Budgets {
   max_http_5xx: number;
   max_errors: number;
   max_attempts_per_job: number;
+  max_holders_per_lease_epoch: number;
+  max_blind_retries_after_timeout: number;
   max_open_jobs_per_entity: number;
   max_console_errors: number;
   max_long_task_ms: number;
@@ -40,6 +42,10 @@ export interface HarnessConfig {
   };
   runtime: {
     start: string[] | null;
+    /** Copies of `start` on one {tmp} (one database); each gets its own {port} and INSTANCE_ID (ADR-008). Default 1. */
+    instances?: number;
+    /** Processes booted before the instances and shared by them (e.g. a sandbox upstream). */
+    services?: Array<{ name: string; start: string[]; env?: Record<string, string>; health: string }>;
     env: Record<string, string>;
     baseUrl: string;
     health: string;

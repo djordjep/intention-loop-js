@@ -19,6 +19,7 @@ export interface Scope {
 }
 
 export interface RuntimeSummary {
+  run_id?: string; commit?: string;
   status: string; finished_at: string; partial: boolean; runtime_mode: string;
   browser: { mode: string; engine: string; version: string } | null;
   active_catalogs: string[];
@@ -32,13 +33,22 @@ const clip = (s: string, n = MAX_SLICE): string => (s.length > n ? `${s.slice(0,
 const lines = (s: string | null): string[] => (s ?? '').split('\n').filter(Boolean);
 const block = (title: string, body: string): string => `<context name="${title}">\n${body.trim()}\n</context>`;
 
-function defaultBase(root: string): string | null {
+/**
+ * Merge-base with the integration branch (BDR-012).
+ * A dirty tree sitting on that branch point reviews the working tree only — not HEAD~1.
+ */
+export function defaultBase(root: string): string | null {
   if (process.env.REVIEW_BASE) return process.env.REVIEW_BASE;
   const head = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])?.trim();
   if (!head) return null;
-  const branchPoint = mergeBases(root).find((b) => b.sha !== head);
+  const bases = mergeBases(root);
+  const branchPoint = bases.find((b) => b.sha !== head);
   if (branchPoint) return branchPoint.sha;
-  return git(root, ['rev-parse', '--verify', '--quiet', 'HEAD~1^{commit}']) ? 'HEAD~1' : null;
+  const onIntegration = bases.some((b) => b.sha === head);
+  const dirty = lines(git(root, ['status', '--porcelain'])).length > 0;
+  if (onIntegration && dirty) return head;
+  if (onIntegration && git(root, ['rev-parse', '--verify', '--quiet', 'HEAD~1^{commit}'])) return 'HEAD~1';
+  return null;
 }
 
 /** Files under review. With no base (first commit / no git) the whole tree is the diff. */
@@ -84,17 +94,45 @@ export function signatures(text: string): string {
     if (/^import\s/.test(l)) { out.push(l); continue; }
     if (!/^export\s/.test(l)) continue;
     const start = i;
+    const doc: string[] = [];
+    for (let k = start - 1; k >= 0; k--) {
+      const raw = src[k] ?? '';
+      const t = raw.trim();
+      if (!t) { if (doc.length) break; continue; }
+      if (t.startsWith('//') || t.startsWith('/*') || t.startsWith('*')) { doc.unshift(raw); continue; }
+      break;
+    }
+    if (doc.length) out.push(...doc);
     if (/^export\s+interface\s/.test(l)) {
       let depth = depthOf(l);
       while (depth > 0 && ++i < src.length && i - start < 40) depth += depthOf(src[i] as string);
       out.push(...src.slice(start, i + 1));
     } else if (/^export\s+type\s/.test(l)) {
       // A type alias ends at depth 0 on a line that neither dangles (`=`, `|`, `&`, `,`) nor is continued by a leading `|` / `&`.
+      // Blank lines and comments between union arms are not the end of the alias.
+      const nextCodeLine = (from: number): string => {
+        let inBlock = false;
+        for (let k = from; k < src.length; k++) {
+          const t = (src[k] ?? '').trim();
+          if (!t) continue;
+          if (inBlock) { if (t.includes('*/')) inBlock = false; continue; }
+          if (t.startsWith('//')) continue;
+          if (t.startsWith('/*')) { if (!t.includes('*/')) inBlock = true; continue; }
+          if (t.startsWith('*')) continue;
+          return src[k] ?? '';
+        }
+        return '';
+      };
+      const isComment = (line: string): boolean => {
+        const t = line.trim();
+        return t.startsWith('//') || t.startsWith('/*') || t.startsWith('*');
+      };
       let depth = 0;
       for (; i < src.length && i - start < 40; i++) {
         const cur = src[i] as string;
+        if (i > start && isComment(cur)) continue;
         depth += depthOf(cur);
-        const next = src[i + 1] ?? '';
+        const next = nextCodeLine(i + 1);
         if (depth <= 0 && (/;\s*$/.test(cur) || (!/[=|&,(<{[]\s*$/.test(cur) && !/^\s*[|&]/.test(next)))) break;
       }
       out.push(...src.slice(start, i + 1));
@@ -135,9 +173,21 @@ function bdrIdsIn(text: string): string[] {
   return [...new Set(text.match(/\b(?:BDR|ADR)-\d{3}\b/g) ?? [])].sort();
 }
 
+function enginesNode(cfg: HarnessConfig): string {
+  try {
+    const pkg = JSON.parse(readFileSync(join(cfg.root, 'package.json'), 'utf8')) as { engines?: { node?: string } };
+    return pkg.engines?.node || 'unspecified';
+  } catch {
+    return 'unspecified';
+  }
+}
+
 /** Layer 2: one module body + its unit test (+ its own git history for the history lens). */
 export function localSlice(cfg: HarnessConfig, leaf: Leaf, withHistory: boolean): string {
-  const parts = [block(`module ${leaf.file}`, clip(read(cfg, leaf.file), 30_000))];
+  const parts = [
+    block('runtime target', `Node.js ${process.versions.node} (package.json engines.node: ${enginesNode(cfg)}, native ESM, built-in node:sqlite, import.meta.dirname / import.meta.filename / import.meta.main available)`),
+    block(`module ${leaf.file}`, clip(read(cfg, leaf.file), 30_000)),
+  ];
   parts.push(leaf.test ? block(`unit test ${leaf.test}`, clip(read(cfg, leaf.test), 20_000)) : block('unit test', '(none found for this module)'));
   if (withHistory) {
     const log = git(cfg.root, ['log', '--format=%h %ad %s', '--date=short', '-n', '12', '--', leaf.file])?.trim();
@@ -147,8 +197,28 @@ export function localSlice(cfg: HarnessConfig, leaf: Leaf, withHistory: boolean)
   }
   return parts.join('\n\n');
 }
-export const LOCAL_READS = 'one module body and its unit test (history lens: that file\'s git log)';
+export const LOCAL_READS = 'the runtime target (Node version, engines.node, ESM, node:sqlite, import.meta.dirname / import.meta.filename / import.meta.main), one module body and its unit test (history lens: that file\'s git log)';
 export const LOCAL_HIDDEN = 'other modules, routing tables, schemas, BDR.md discussions, runtime traces';
+
+/** Changed intention pages, or the latest page when the diff does not name one. */
+function boundaryPages(cfg: HarnessConfig, scope?: Scope): Intention[] {
+  if (scope) {
+    const changed = intentionsInScope(cfg, scope);
+    if (changed.length) return changed;
+  }
+  const all = loadIntentions(cfg.root, cfg.intentionDir);
+  return all.length ? [all[all.length - 1]!] : [];
+}
+
+/** Settled boundaries only: Non-Goals and Constraints, capped so the slice stays about 25 lines. */
+function boundaryText(pages: Intention[]): string {
+  const keep = (body: string): string => body.split('\n').map((s) => s.trimEnd()).filter((s) => s.trim()).slice(0, 12).join('\n');
+  return pages.map((p) => {
+    const nonGoals = keep(p.nonGoals);
+    const constraints = keep(p.constraints);
+    return [`# ${p.file}`, nonGoals ? `## Non-Goals\n${nonGoals}` : '', constraints ? `## Constraints\n${constraints}` : ''].filter(Boolean).join('\n');
+  }).filter((t) => t.includes('##')).join('\n\n');
+}
 
 /** Layer 3: contracts only — export/import lines, schemas, config — plus upward leaf summaries. */
 export function wiringSlice(cfg: HarnessConfig, scope: Scope, leafContracts: Map<string, string>, withHistory: boolean): string {
@@ -160,6 +230,8 @@ export function wiringSlice(cfg: HarnessConfig, scope: Scope, leafContracts: Map
     const body = /\.(ts|js|mjs)$/.test(f) ? signatures(text) : clip(text, 12_000);
     if (body.trim()) parts.push(block(`${touched.has(f) ? 'CHANGED ' : ''}contract ${f}`, body));
   }
+  const bounds = boundaryText(boundaryPages(cfg, scope));
+  if (bounds) parts.push(block('intention constraints & non-goals', bounds));
   if (leafContracts.size) parts.push(block('upward leaf summaries (Layer 2)', [...leafContracts].map(([f, c]) => `- ${f}: ${c}`).join('\n')));
   if (withHistory) {
     const ledger = bdrSections(cfg.root, cfg.bdr);
@@ -168,7 +240,7 @@ export function wiringSlice(cfg: HarnessConfig, scope: Scope, leafContracts: Map
   }
   return clip(parts.join('\n\n'));
 }
-export const WIRING_READS = 'exported signatures and imports of wiring files, schema/config files, and compact summaries passed up from Layer-2 leaves';
+export const WIRING_READS = 'exported signatures and imports of wiring files, schema/config files, the intention Constraints and Non-Goals, and compact summaries passed up from Layer-2 leaves';
 export const WIRING_HIDDEN = 'function bodies, unit tests, runtime traces, UI';
 
 function adrDigest(cfg: HarnessConfig): string {
@@ -213,8 +285,10 @@ export function traceExcerpt(root: string, traceFile: string, maxLines = 60): st
     .join('\n');
 }
 
-export function runtimeSlice(cfg: HarnessConfig, summary: RuntimeSummary, upward: string, withHistory: boolean, reinforce = ''): string {
+export function runtimeSlice(cfg: HarnessConfig, summary: RuntimeSummary, upward: string, withHistory: boolean, reinforce = '', scope?: Scope): string {
   const parts = [block('runtime digest (.logs/runs/*.jsonl + CDP)', runtimeDigest(summary))];
+  const bounds = boundaryText(boundaryPages(cfg, scope));
+  if (bounds) parts.push(block('intention constraints & non-goals', bounds));
   const hot = summary.scenarios.filter((s) => s.span_kinds.job_enqueue || s.span_kinds.retry).slice(0, 2);
   for (const s of hot) parts.push(block(`trace excerpt ${s.trace_file}`, traceExcerpt(cfg.root, s.trace_file)));
   if (upward) parts.push(block('upward wiring facts (Layer 3)', upward));
@@ -224,7 +298,7 @@ export function runtimeSlice(cfg: HarnessConfig, summary: RuntimeSummary, upward
   }
   return clip(parts.join('\n\n'));
 }
-export const RUNTIME_READS = 'a digest of correlation traces (span counts, HTTP status counts, SQL per request, retries, budgets, DOM geometry, CDP metrics) and facts passed up from Layer 3';
+export const RUNTIME_READS = 'a digest of correlation traces (span counts, HTTP status counts, SQL per request, retries, budgets, DOM geometry, CDP metrics), the intention Constraints and Non-Goals, and facts passed up from Layer 3';
 export const RUNTIME_HIDDEN = 'source code, unit tests, the diff';
 
 function incidentDigest(cfg: HarnessConfig): string {
@@ -271,6 +345,8 @@ export const INTENT_HIDDEN = 'code bodies, traces, unit tests';
 export function useSlice(cfg: HarnessConfig, pages: Intention[], summary: RuntimeSummary | null, upward: string, withHistory: boolean, reinforce = ''): string {
   const journeys = pages.length ? pages : loadIntentions(cfg.root, cfg.intentionDir);
   const parts = journeys.map((p) => block(`journeys ${p.file}`, p.journeys.map((j) => `- ${j.ref} ${j.title}: ${j.text.replace(/\s+/g, ' ').slice(0, 800)}`).join('\n')));
+  const bounds = boundaryText(journeys);
+  if (bounds) parts.push(block('intention constraints & non-goals', bounds));
   if (existsSync(join(cfg.root, 'README.md'))) parts.push(block('README.md', clip(read(cfg, 'README.md'), 20_000)));
   if (summary) {
     parts.push(block('journey and catalog outcomes', summary.scenarios.map((s) => `- [${s.status}] ${s.catalog ?? 'journey'} ${s.id}: ${s.title}${s.error ? ` — ${s.error}` : ''}`).join('\n')));
@@ -284,7 +360,7 @@ export function useSlice(cfg: HarnessConfig, pages: Intention[], summary: Runtim
   }
   return clip(parts.join('\n\n'));
 }
-export const USE_READS = 'intention journeys, README.md, journey/catalog outcomes, and facts passed up from Layer 4';
+export const USE_READS = 'intention journeys, the intention Non-Goals and Constraints, README.md, journey/catalog outcomes, and facts passed up from Layer 4';
 export const USE_HIDDEN = 'source code, raw traces, unit tests';
 
 export function newestMtime(root: string, files: string[]): number {

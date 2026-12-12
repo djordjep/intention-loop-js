@@ -1,7 +1,7 @@
 // Intention: intention/001-retry-board.html#journeys | BDR-001 | BDR-004 | BDR-005 | ADR-001
 import assert from 'node:assert/strict';
 import type { Scenario } from '../../harness/verify/types.ts';
-import { ACQUIRER, amountFor, ANA, apiLogin, browserLogin, card, countKind, openApp, recordFailed } from '../support.ts';
+import { ACQUIRER, amountFor, ANA, apiLogin, attemptOutcomes, browserLogin, card, countKind, openApp, recordFailed } from '../support.ts';
 
 const PAGE = 'intention/001-retry-board.html';
 
@@ -46,7 +46,7 @@ const scenarios: Scenario[] = [
       const entity = `payment:${target.id}`;
       assert.equal(countKind(ctx, 'job_enqueue', entity), 1, 'exactly one job enqueued');
       assert.equal(countKind(ctx, 'retry', entity), 1, 'exactly one backoff retry');
-      assert.deepEqual(ctx.spans().filter((s) => s.kind === 'job_attempt' && s.meta?.entity === entity).map((s) => s.status), ['unavailable', 'approved']);
+      assert.deepEqual(attemptOutcomes(ctx, entity), ['unavailable', 'approved']);
     },
   },
   {

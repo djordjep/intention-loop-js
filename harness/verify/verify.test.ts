@@ -10,6 +10,7 @@ import { parseIntention } from '../lib/intention.ts';
 import type { Span } from '../logger/index.ts';
 import { applyBaseline, freezeBase, frozenViolations, runLayer1 } from './layer1.ts';
 import { checkBoundaries, checkCss, checkProvenance, checkSecrets, importSpecifiers } from './layer1-rules.ts';
+import { fillSlots } from './runtime.ts';
 import { checkBudgets } from './trace-budget.ts';
 import { BASE_CONFIG } from '../lib/fixture.ts';
 
@@ -202,4 +203,37 @@ test('intention parser reads both formats and reports missing hooks', () => {
   assert.deepEqual([md.format, md.status, md.title, md.journeys.map((j) => j.id), md.bdr, md.missingHooks], ['md', 'draft', '002 Worker', ['J1', 'J2'], ['BDR-002'], []]);
   assert.deepEqual(parseIntention('intention/003-x.html', '<section id="goals"></section>').missingHooks, ['#non-goals', '#constraints', '#journeys']);
   assert.deepEqual(parseIntention('intention/004-x.md', '## Goals\n\n## Journeys\n\nnone').missingHooks, ['## Non-Goals', '## Constraints', '### J1: ...']);
+});
+
+const runOf = (instance: string, job: Record<string, number>) => ({ run: { run_id: 'r', commit: 'c', process: { role: 'app', instance_id: instance }, job: { id: 7, ...job } } });
+
+test('ADR-004 gates: one holder per lease epoch, no blind retry after an unknown outcome, pre-call attempt count', () => {
+  const b = BASE_CONFIG.runtime.budgets;
+  const e = { entity: 'payment:7', job_id: 7 };
+  const twoHolders = [
+    span('job_attempt', { ...e, attempt: 1 }, { source: 'worker', status: 'started', ...runOf('app-a', { lease_epoch: 3 }) }, 1),
+    span('job_attempt', { ...e, attempt: 1 }, { source: 'worker', status: 'started', ...runOf('app-b', { lease_epoch: 3 }) }, 2),
+  ];
+  assert.deepEqual(checkBudgets(twoHolders, b).map((v) => v.rule), ['one-holder-per-lease-epoch']);
+  const handedOver = [twoHolders[0] as Span, span('job_attempt', { ...e, attempt: 2 }, { source: 'worker', status: 'started', ...runOf('app-b', { lease_epoch: 4 }) }, 2)];
+  assert.deepEqual(checkBudgets(handedOver, b), [], 'a new epoch may have a new holder');
+
+  const post = (ts: number) => span('request_out', e, { source: 'external', name: 'POST /charges', status: 200 }, ts);
+  const get = (ts: number) => span('request_out', e, { source: 'external', name: 'GET /charges', status: 200 }, ts);
+  const outcome = (status: string, ts: number) => span('job_attempt', { ...e, attempt: 1 }, { source: 'worker', status }, ts);
+  const started = (attempt: number, ts: number) => span('job_attempt', { ...e, attempt }, { source: 'worker', status: 'started' }, ts);
+  assert.deepEqual(checkBudgets([started(1, 0), post(1), outcome('timeout', 2), started(2, 3), post(4)], b).map((v) => v.rule), ['no-blind-retry-after-timeout']);
+  assert.deepEqual(checkBudgets([started(1, 0), outcome('interrupted', 2), started(2, 3)], b).map((v) => v.rule), ['no-blind-retry-after-timeout'], 'interrupted is unknown too');
+  assert.deepEqual(checkBudgets([started(1, 0), post(1), outcome('timeout', 2), get(3), started(2, 4), post(5)], b), [], 'lookup first is fine');
+  assert.deepEqual(checkBudgets([started(1, 0), post(1), outcome('unavailable', 2), started(2, 3), post(4)], b), [], 'a 503 is a known non-charge');
+
+  const crashes = [1, 2, 3, 4].map((n) => started(n > 3 ? 3 : n, n));
+  assert.deepEqual(checkBudgets(crashes, b).map((v) => v.rule), ['attempts-per-job'], 'four pre-call starts exceed 3 even when attempt numbers repeat');
+});
+
+test('ADR-008: slots fill per instance; {port} differs while {port2} and {tmp} are shared', () => {
+  const shared = { '{port2}': '9002', '{tmp}': '/tmp/x' };
+  assert.equal(fillSlots('http://h:{port}/x?{port2}', { ...shared, '{port}': '9001' }), 'http://h:9001/x?9002');
+  assert.equal(fillSlots('{tmp}/runtime.db', { ...shared, '{port}': '1' }), '/tmp/x/runtime.db');
+  assert.equal(fillSlots('{port}', shared), '{port}', 'unknown slots are left visible, not blanked');
 });

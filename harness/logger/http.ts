@@ -7,7 +7,8 @@ import { emit, newRequestId, sanitizeCorrelationId, withCorrelation } from './in
 export type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void> | void;
 
 export const CORRELATION_HEADER = 'x-correlation-id';
-const INTENTION_HEADER = 'x-intention-ref';
+export const INTENTION_HEADER = 'x-intention-ref';
+export const RUN_HEADER = 'x-run-id';
 
 export function traced(handler: Handler, opts: { routeName?: (req: IncomingMessage) => string } = {}): Handler {
   return (req, res) => {
@@ -15,8 +16,10 @@ export function traced(handler: Handler, opts: { routeName?: (req: IncomingMessa
     const correlationId = sanitizeCorrelationId(Array.isArray(header) ? header[0] : header);
     const ref = req.headers[INTENTION_HEADER];
     const intentionRef = typeof ref === 'string' && /^[\w./#:-]{1,200}$/.test(ref) ? ref : undefined;
+    const run = req.headers[RUN_HEADER];
+    const runId = typeof run === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(run) ? run : undefined;
     res.setHeader(CORRELATION_HEADER, correlationId);
-    return withCorrelation({ correlationId, source: 'http', requestId: newRequestId(), intentionRef }, async () => {
+    return withCorrelation({ correlationId, source: 'http', requestId: newRequestId(), intentionRef, runId }, async () => {
       const started = performance.now();
       const name = opts.routeName?.(req) ?? `${req.method} ${(req.url ?? '/').split('?')[0]}`;
       emit({ kind: 'request_in', name, meta: { method: req.method } });

@@ -1,7 +1,7 @@
-// Intention: intention/001-retry-board.html#constraints | ADR-002
+// Intention: intention/003-durable-jobs-and-run-signature.md#J9 | ADR-002 | ADR-007
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -51,4 +51,35 @@ test('migrate + seed + doctor is green', () => {
   const r = run('doctor', '--db', db);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /doctor: ok/);
+});
+
+test('J9 / ADR-007: a version-0 database with an open job upgrades in place; doctor names the pending migration first', () => {
+  const db = join(tempDir('cli'), 'v0.db');
+  const raw = new DatabaseSync(db);
+  raw.exec(readFileSync(join(import.meta.dirname, '../../app/schema.sql'), 'utf8'));
+  raw.exec(`INSERT INTO tenants VALUES ('acme', 'Acme');
+    INSERT INTO payments (id, tenant_id, customer, amount_cents, currency, status, created_at, updated_at) VALUES (1, 'acme', 'Old', 100, 'EUR', 'retrying', 0, 0);
+    INSERT INTO jobs (payment_id, state, attempts, run_at, correlation_id, created_at) VALUES (1, 'running', 1, 0, 'old_release', 0);`);
+  raw.close();
+
+  const before = run('doctor', '--db', db);
+  assert.equal(before.status, 1);
+  const report = JSON.parse(before.stdout.split('\n')[0]!) as { schema_version: number; pending_migrations: string[] };
+  assert.equal(report.schema_version, 0);
+  assert.equal(report.pending_migrations[0], '001-job-leases-run-context');
+  assert.match(before.stdout, /pending migration 001-job-leases-run-context/);
+  assert.equal(new DatabaseSync(db).prepare('PRAGMA user_version').get()?.user_version, 0, 'doctor stayed read-only');
+
+  assert.equal(run('migrate', '--db', db).status, 0);
+  const after = new DatabaseSync(db);
+  assert.equal(after.prepare('PRAGMA user_version').get()?.user_version, 1);
+  const cols = after.prepare('PRAGMA table_info(jobs)').all().map((c) => String(c.name));
+  for (const c of ['lease_owner', 'lease_until', 'lease_epoch', 'claims', 'lookups', 'intention_ref', 'run_id']) assert.ok(cols.includes(c), c);
+  const job = after.prepare('SELECT state, lease_until, lease_epoch FROM jobs').get();
+  assert.deepEqual({ ...job }, { state: 'running', lease_until: null, lease_epoch: 0 }, 'the open job survives and is reclaimable');
+  after.close();
+  assert.equal(run('migrate', '--db', db).status, 0, 'migrate is idempotent');
+  const ok = run('doctor', '--db', db);
+  assert.equal(ok.status, 0, ok.stdout);
+  assert.match(ok.stdout, /"schema_version":1/);
 });

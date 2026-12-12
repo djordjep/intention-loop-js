@@ -18,6 +18,7 @@
     "verify:traces": "node --disable-warning=ExperimentalWarning harness/lib/schema.ts --schema harness/schemas/trace-span.schema.json .logs/runs/*.jsonl",
     "verify:budgets": "node --disable-warning=ExperimentalWarning harness/verify/trace-budget.ts .logs/runs/*.jsonl",
     "review": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning harness/review/index.ts",
+    "review:stats": "node --disable-warning=ExperimentalWarning harness/review/stats.ts",
     "reinforce": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning harness/reinforce/index.ts",
     "reinforce:check": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning harness/reinforce/index.ts --check",
     "verify": "npm run verify:layer1 && npm test && npm run verify:runtime && npm run reinforce && npm run review"

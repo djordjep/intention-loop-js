@@ -44,7 +44,7 @@ The block above is executed literally by `catalogs/ops-and-docs/readme-commands.
 |---|---|---|
 | `npm test` | 2 + harness | `node --test`: app unit tests, INC-001 regression test, harness self-tests on fixture repos |
 | `npm run verify:layer1` | 1 | `tsc --noEmit`, import boundaries, unsafe patterns, secret scan, adaptive-CSS tokens, intention hooks + freeze-on-merge, provenance headers, brownfield baseline |
-| `npm run verify:runtime` | 4 + 5 | boots the real server + SQLite + acquirer on free ports, replays every journey of `intention/001` and `002` plus all catalogs in Chromium, and checks every trace against `trace-span.schema.json` and the budgets |
+| `npm run verify:runtime` | 4 + 5 | boots the real server + SQLite + acquirer on free ports, replays every journey of `intention/001..003` plus all catalogs in Chromium, and checks every trace against `trace-span.schema.json` and the budgets |
 | `npm run reinforce` | bug loop | proves each incident's three doors (see below); `npm run reinforce:check` is the fast static subset |
 | `npm run review` | 0–5 × 4 lenses | capability preflight, deterministic cells, then LLM cells if a reviewer is configured |
 | `npm run verify` | all | the five commands above in order |

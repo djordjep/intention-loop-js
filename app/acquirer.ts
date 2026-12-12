@@ -3,8 +3,11 @@
 //   ..02 -> 503 on the first call per reference, then approve (transient outage)
 //   ..03 -> always 503 (persistent outage)
 //   ..04 -> 402 card_declined (hard decline)
-//   ..05 -> responds after 5s (slow upstream; worker timeout fires first)
+//   ..05 -> records the charge and responds after slowMs (slow upstream; worker timeout fires first)
+//   ..06 -> records the charge at once, responds after slowMs (lands but the caller times out)
+//   ..07 -> hangs for slowMs, then 503 without charging (in-flight window that never lands)
 //   other -> approve
+// GET /charges?reference=... lists recorded charges (reconciliation lookup).
 import { createServer, type Server } from 'node:http';
 import { randomBytes } from 'node:crypto';
 
@@ -25,6 +28,7 @@ async function readBody(req: AsyncIterable<Buffer>): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/** Loopback-only fake payment acquirer sandbox used exclusively by local dev and `verify:runtime` Regime-1 harnesses; never exposed or deployed as a production service (`ACQUIRER_URL` points to an external upstream in production). */
 export function startAcquirer(port: number, host = '127.0.0.1', opts: { slowMs?: number } = {}): Promise<Server> {
   const slowMs = opts.slowMs ?? 5000;
   const calls = new Map<string, number>();
@@ -33,11 +37,13 @@ export function startAcquirer(port: number, host = '127.0.0.1', opts: { slowMs?:
   // A retry that lands while the first slow call is still pending must not charge twice.
   const pending = new Map<string, Promise<Charge>>();
 
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
   const settle = async (key: string, reference: string, amount: number, currency: string): Promise<Charge> => {
-    if (amount % 100 === 5) await new Promise((r) => setTimeout(r, slowMs));
+    if (amount % 100 === 5) await sleep(slowMs);
     const charge: Charge = { id: `ch_${randomBytes(6).toString('hex')}`, reference, amount_cents: amount, currency, idempotency_key: key };
     charges.push(charge);
     byKey.set(key, charge);
+    if (amount % 100 === 6) await sleep(slowMs);
     return charge;
   };
 
@@ -80,6 +86,7 @@ export function startAcquirer(port: number, host = '127.0.0.1', opts: { slowMs?:
       if (mode === 2 && n === 1) return send(503, { error: 'temporarily_unavailable' });
       if (mode === 3) return send(503, { error: 'temporarily_unavailable' });
       if (mode === 4) return send(402, { error: 'card_declined' });
+      if (mode === 7) { await sleep(slowMs); return send(503, { error: 'temporarily_unavailable' }); }
 
       const p = settle(key, reference, amount, currency).finally(() => pending.delete(key));
       pending.set(key, p);
@@ -96,5 +103,9 @@ export function startAcquirer(port: number, host = '127.0.0.1', opts: { slowMs?:
 
 if (import.meta.main) {
   const port = Number(process.env.ACQUIRER_PORT ?? 4100);
-  startAcquirer(port, process.env.HOST ?? '127.0.0.1').then(() => console.log(`sandbox acquirer listening on :${port}`));
+  const slowMs = Number(process.env.ACQUIRER_SLOW_MS ?? 5000);
+  startAcquirer(port, process.env.HOST ?? '127.0.0.1', { slowMs }).then((server) => {
+    console.log(`sandbox acquirer listening on :${port} (slow ${slowMs} ms)`);
+    process.on('SIGTERM', () => { server.closeAllConnections(); server.close(() => process.exit(0)); });
+  });
 }

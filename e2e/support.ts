@@ -10,7 +10,7 @@ export const ANA: DemoUser = { email: 'ana@acme.test', password: 'retry-acme', t
 export const BO: DemoUser = { email: 'bo@globex.test', password: 'retry-globex', tenant: 'globex', tenantName: 'Globex Billing' };
 
 /** Sandbox acquirer behaviour is chosen by the last two digits of the amount in cents. */
-export const ACQUIRER = { approve: 0, transient: 2, outage: 3, decline: 4, slow: 5 } as const;
+export const ACQUIRER = { approve: 0, transient: 2, outage: 3, decline: 4, slow: 5, landsLate: 6, hangs: 7 } as const;
 
 export function amountFor(mode: number): number {
   return (100 + Math.floor(Math.random() * 800)) * 100 + mode;
@@ -76,4 +76,37 @@ export function slowBodyPost(url: string, headers: Record<string, string>, body:
 
 export function countKind(ctx: ScenarioContext, kind: string, entity?: string): number {
   return ctx.spans().filter((s) => s.kind === kind && (!entity || s.meta?.entity === entity)).length;
+}
+
+/** Outcomes of finished attempts; 'started' spans are written before each upstream call (BDR-012). */
+export function attemptOutcomes(ctx: ScenarioContext, entity: string): string[] {
+  return ctx.spans().filter((s) => s.kind === 'job_attempt' && s.meta?.entity === entity && s.status !== 'started').map((s) => String(s.status));
+}
+
+export function upstream(ctx: ScenarioContext, entity: string, name?: string): string[] {
+  return ctx.spans().filter((s) => s.source === 'external' && s.meta?.entity === entity && (!name || s.name === name)).map((s) => s.name);
+}
+
+/** The instance index holding attempt n of entity, once its pre-call 'started' span is written. */
+export async function holderOfAttempt(ctx: ScenarioContext, entity: string, attempt: number, timeoutMs = 8000): Promise<{ index: number; epoch: number }> {
+  return ctx.waitFor(async () => {
+    const s = ctx.spans().find((x) => x.kind === 'job_attempt' && x.status === 'started' && x.meta?.entity === entity && x.meta?.attempt === attempt);
+    if (!s) return undefined;
+    const index = ctx.instances.findIndex((i) => i.id === s.run?.process.instance_id);
+    return index >= 0 ? { index, epoch: Number(s.run?.job?.lease_epoch) } : undefined;
+  }, `${entity} attempt ${attempt} started`, timeoutMs);
+}
+
+/** An instance that is up and not paused, for API calls while others are frozen or dead. */
+export function live(ctx: ScenarioContext, except = -1): number {
+  const i = ctx.instances.findIndex((x, n) => n !== except && x.running());
+  if (i < 0) throw new Error('no live runtime instance');
+  return i;
+}
+
+export async function waitForStatusOn(ctx: ScenarioContext, token: string, id: number, statuses: string[], timeoutMs = 8000, except = -1) {
+  return ctx.waitFor(async () => {
+    const res = await ctx.api('GET', `/api/payments/${id}`, { token, instance: live(ctx, except) });
+    return statuses.includes(res.data?.payment?.status) ? res.data.payment : undefined;
+  }, `payment ${id} -> ${statuses.join('|')}`, timeoutMs);
 }

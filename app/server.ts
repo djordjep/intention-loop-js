@@ -14,7 +14,7 @@ interface Route { method: string; pattern: RegExp; name: string; auth: boolean; 
 export interface AppOptions { db: Db; now?: () => number; publicDir?: string }
 
 export function createApp({ db, now = Date.now, publicDir = join(import.meta.dirname, 'public') }: AppOptions) {
-  const limiter = createLoginLimiter(5, 60_000);
+  const limiter = createLoginLimiter(db, 5, 60_000);
 
   const principalOf = (ctx: RouteCtx): Principal => ctx.principal as Principal;
   const idOf = (ctx: RouteCtx): number => Number(ctx.params[0]);
@@ -99,7 +99,10 @@ export function createApp({ db, now = Date.now, publicDir = join(import.meta.dir
       if (found.route.auth && !principal) throw new HttpError(401, 'unauthenticated');
       await found.route.handle({ req, res, params: found.params, principal, now: ts });
     } catch (err) {
-      if (res.headersSent) return;
+      if (res.headersSent) {
+        if (!res.writableEnded) res.destroy(err as Error);
+        return;
+      }
       if (err instanceof HttpError) {
         if (err.status >= 400 && err.status !== 404) emit({ kind: 'warning', name: err.code, status: err.status });
         return sendJson(res, err.status, { error: err.code, details: err.details ?? undefined });
